@@ -171,7 +171,7 @@ export default function PdfArchive() {
           const layoutLines = lines
             .map((line) => line.items.sort((a, b) => a.x - b.x).map((item) => item.text).join('  '))
             .filter(Boolean);
-          const text = layoutLines.join('\\n').replace(/[ \\t]+/g, ' ').trim();
+          const text = layoutLines.join('\n').replace(/[ \t]+/g, ' ').trim();
           if (text.length === 0) {
             ocrPages += 1;
             if (!ocrWorker) ocrWorker = await createWorker('eng');
@@ -198,12 +198,12 @@ export default function PdfArchive() {
           pageRecord = {
             page_number: pageNumber,
             extracted_text: '',
-            character_count: 0,
-            extraction_method: 'none',
+          const regexSpecial = new Set(['.', '*', '+', '?', '^', '$', '{', '}', '(', ')', '|', '[', ']', String.fromCharCode(92)]);
+          const safeAbbr = abbreviation.trim().split('').map((ch) => regexSpecial.has(ch) ? String.fromCharCode(92) + ch : ch).join('');
             extraction_status: 'failed',
-          };
+          const casePattern = /\b(?:WP|W\.?P\.?|PIL|CRA|CR|FA|SA|AO|RCS|SCS|LPA|COMAP|MCA|REV|ARB|IA|CA|CP|APL|APPL)[\s()./-]*[A-Z]{0,5}[\s/-]*\d{1,6}\s*(?:OF|\/)\s*\d{2,4}\b/gi;
         }
-
+          const candidateLines = pageRecord.extracted_text.split(/\r?\n/).map((line) => line.trim()).filter((line) => pattern.test(line));
         const { data: savedPage, error: saveError } = await supabase
           .from('cause_list_pages')
           .upsert({
