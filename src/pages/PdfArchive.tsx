@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Search, FileArchive, FileText, Download, Trash2, RefreshCw, ScanText, ChevronDown, ChevronUp, AlertTriangle } from 'lucide-react';
 import * as pdfjsLib from 'pdfjs-dist';
+import { createWorker } from 'tesseract.js';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { PageHeader, EmptyState, Badge } from '../components/ui/Primitives';
 import { supabase } from '../lib/supabase';
@@ -14,6 +15,7 @@ interface CauseListDocument {
   file_size_bytes: number;
   page_count: number | null;
   advocate_abbreviation: string | null;
+  advocate_abbreviation_id: string | null;
   status: 'uploaded' | 'queued' | 'processing' | 'needs_review' | 'completed' | 'failed';
   extraction_status: 'pending' | 'processing' | 'completed' | 'partial' | 'failed';
   pages_processed: number;
@@ -74,7 +76,7 @@ export default function PdfArchive() {
     setLoading(true);
     const { data, error: loadError } = await supabase
       .from('cause_list_documents')
-      .select('id, original_filename, storage_path, file_size_bytes, page_count, advocate_abbreviation, status, extraction_status, pages_processed, pages_needing_ocr, extraction_error, uploaded_at')
+      .select('id, original_filename, storage_path, file_size_bytes, page_count, advocate_abbreviation_id, advocate_abbreviation, status, extraction_status, pages_processed, pages_needing_ocr, extraction_error, uploaded_at')
       .order('uploaded_at', { ascending: false });
     if (loadError) setError(loadError.message);
     else {
@@ -129,6 +131,13 @@ export default function PdfArchive() {
       const bytes = new Uint8Array(await blob.arrayBuffer());
       const pdf = await pdfjsLib.getDocument({ data: bytes }).promise;
       const totalPages = pdf.numPages;
+      let abbreviation = document.advocate_abbreviation ?? '';
+      let abbreviationFullName = '';
+      if (document.advocate_abbreviation_id) {
+        const { data: advocateRow } = await supabase.from('advocate_abbreviations').select('abbreviation, full_name').eq('id', document.advocate_abbreviation_id).maybeSingle();
+        if (advocateRow) { abbreviation = advocateRow.abbreviation; abbreviationFullName = advocateRow.full_name; }
+      }
+      if (!abbreviation.trim()) throw new Error('No saved advocate abbreviation is linked to this PDF.');
       if (!Number.isInteger(totalPages) || totalPages < 1) throw new Error('The PDF has no readable pages.');
 
       const { error: countError } = await supabase.from('cause_list_documents').update({ page_count: totalPages }).eq('id', document.id);
@@ -137,6 +146,10 @@ export default function PdfArchive() {
       const extracted: ExtractedPage[] = [];
       let failedPages = 0;
       let ocrPages = 0;
+      let ocrCompleted = 0;
+      let candidateCount = 0;
+      let ocrWorker: Awaited<ReturnType<typeof createWorker>> | null = null;
+      await supabase.from('cause_list_case_candidates').delete().eq('document_id', document.id);
 
       for (let pageNumber = 1; pageNumber <= totalPages; pageNumber += 1) {
         let pageRecord: Omit<ExtractedPage, 'id'>;
@@ -150,21 +163,24 @@ export default function PdfArchive() {
             .trim();
           if (text.length === 0) {
             ocrPages += 1;
-            pageRecord = {
-              page_number: pageNumber,
-              extracted_text: '',
-              character_count: 0,
-              extraction_method: 'none',
-              extraction_status: 'needs_ocr',
-            };
+            if (!ocrWorker) ocrWorker = await createWorker('eng');
+            const viewport = page.getViewport({ scale: 2 });
+            const canvas = window.document.createElement('canvas');
+            canvas.width = Math.ceil(viewport.width); canvas.height = Math.ceil(viewport.height);
+            const context = canvas.getContext('2d');
+            if (!context) throw new Error('Could not prepare page for OCR.');
+            await page.render({ canvasContext: context, viewport }).promise;
+            const result = await ocrWorker.recognize(canvas);
+            const ocrText = (result.data.text ?? '').trim();
+            canvas.width = 0; canvas.height = 0;
+            if (ocrText.length > 0) {
+              ocrCompleted += 1; ocrPages -= 1;
+              pageRecord = { page_number: pageNumber, extracted_text: ocrText, character_count: ocrText.length, extraction_method: 'ocr', extraction_status: 'text_extracted' };
+            } else {
+              pageRecord = { page_number: pageNumber, extracted_text: '', character_count: 0, extraction_method: 'none', extraction_status: 'needs_ocr' };
+            }
           } else {
-            pageRecord = {
-              page_number: pageNumber,
-              extracted_text: text,
-              character_count: text.length,
-              extraction_method: 'pdfjs_text_layer',
-              extraction_status: 'text_extracted',
-            };
+            pageRecord = { page_number: pageNumber, extracted_text: text, character_count: text.length, extraction_method: 'pdfjs_text_layer', extraction_status: 'text_extracted' };
           }
         } catch (pageError) {
           failedPages += 1;
@@ -189,6 +205,20 @@ export default function PdfArchive() {
 
         if (saveError || !savedPage) throw new Error(`Could not save page ${pageNumber}: ${saveError?.message ?? 'unknown database error'}`);
         extracted.push(savedPage as ExtractedPage);
+        if (pageRecord.extraction_status === 'text_extracted' && pageRecord.extracted_text) {
+          const safeAbbr = abbreviation.replace(/[.*+?^${}()|[\]\\]/g, '\\        extracted.push(savedPage as ExtractedPage);');
+          const pattern = new RegExp('(^|[^A-Za-z0-9])' + safeAbbr + '(?=$|[^A-Za-z0-9])', 'gi');
+          const casePattern = /\b(?:WP|W\.?P\.?|PIL|CRA|CR|FA|SA|AO|RCS|SCS|LPA|COMAP|MCA|REV|ARB|IA|CA|CP)[\s()./-]*[A-Z]{0,5}[\s/-]*\d{1,6}\s*(?:OF|\/)\s*\d{2,4}\b/gi;
+          for (const hit of pageRecord.extracted_text.matchAll(pattern)) {
+            const pos = hit.index ?? 0;
+            const evidence = pageRecord.extracted_text.slice(Math.max(0, pos - 180), Math.min(pageRecord.extracted_text.length, pos + abbreviation.length + 180)).trim();
+            const caseNumber = evidence.match(casePattern)?.[0] ?? null;
+            const fullNameSeen = abbreviationFullName.length > 3 && evidence.toLowerCase().includes(abbreviationFullName.toLowerCase());
+            const { error: candidateError } = await supabase.from('cause_list_case_candidates').insert({ document_id: document.id, page_id: savedPage.id, user_id: userResult.user.id, advocate_abbreviation_id: document.advocate_abbreviation_id, advocate_abbreviation: abbreviation, case_number: caseNumber, advocate_text: abbreviationFullName || abbreviation, evidence_text: evidence, page_number: pageNumber, confidence: fullNameSeen ? 0.82 : caseNumber ? 0.72 : 0.52, match_reason: caseNumber ? 'Exact abbreviation near a case-number pattern; verify against PDF.' : 'Exact abbreviation found; case number needs manual identification.' });
+            if (candidateError) throw new Error('Could not save page ' + pageNumber + ' match: ' + candidateError.message);
+            candidateCount += 1;
+          }
+        }
 
         const { error: progressError } = await supabase.from('cause_list_documents').update({
           pages_processed: pageNumber,
@@ -197,6 +227,7 @@ export default function PdfArchive() {
         if (progressError) throw new Error(`Page ${pageNumber} was extracted but progress could not be saved: ${progressError.message}`);
       }
 
+      if (ocrWorker) await ocrWorker.terminate();
       await pdf.destroy();
       const incomplete = ocrPages > 0 || failedPages > 0;
       const extractionStatus = failedPages > 0 ? 'partial' : (ocrPages > 0 ? 'partial' : 'completed');
@@ -211,9 +242,7 @@ export default function PdfArchive() {
       if (finishError) throw finishError;
 
       setPageRows(extracted);
-      setMessageForDocument(document.id, incomplete
-        ? `All ${totalPages} pages were accounted for. ${ocrPages} page(s) need OCR and ${failedPages} page(s) failed text extraction.`
-        : `Text extracted from all ${totalPages} pages. Review extracted text before case matching.`);
+      setMessageForDocument(document.id, 'All ' + totalPages + ' pages accounted for. OCR completed on ' + ocrCompleted + ' page(s); ' + ocrPages + ' still need OCR; ' + failedPages + ' failed. Found ' + candidateCount + ' advocate match candidate(s) for review.');
       await loadDocuments();
     } catch (caught) {
       const messageText = caught instanceof Error ? caught.message : 'PDF extraction failed.';
@@ -309,7 +338,7 @@ export default function PdfArchive() {
                 </div>
                 <div className="flex flex-wrap items-center gap-2 sm:justify-end">
                   <Badge className={STATUS_STYLES[document.status]}>{STATUS_LABELS[document.status]}</Badge>
-                  <button className="btn-secondary px-2.5 py-1.5" onClick={() => void extractDocument(document)} disabled={busyId === document.id} title="Extract text from every PDF page"><ScanText className="h-4 w-4" />{busyId === document.id ? 'Extracting…' : 'Extract text'}</button>
+                  <button className="btn-secondary px-2.5 py-1.5" onClick={() => void extractDocument(document)} disabled={busyId === document.id} title="Extract text, OCR image pages and find advocate matches"><ScanText className="h-4 w-4" />{busyId === document.id ? 'Processing…' : 'Extract + match'}</button>
                   <button className="btn-secondary px-2.5 py-1.5" onClick={() => void togglePages(document)} title="View extracted page text">{expandedId === document.id ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}Pages</button>
                   <button className="btn-secondary px-2.5 py-1.5" onClick={() => void downloadDocument(document)} disabled={busyId === document.id} title="Create a short-lived private download link" aria-label="Download PDF"><Download className="h-4 w-4" /></button>
                   <button className="btn-secondary px-2.5 py-1.5 hover:text-red-600" onClick={() => void deleteDocument(document)} disabled={busyId === document.id} title="Delete PDF" aria-label="Delete PDF"><Trash2 className="h-4 w-4" /></button>
@@ -341,7 +370,7 @@ export default function PdfArchive() {
           ))}
         </div>
       )}
-      <p className="text-xs text-neutral-500 dark:text-neutral-400">Text extraction runs in your browser and saves page-level results to your private account. Image-only pages are marked “Needs OCR”; no page is silently skipped. This stage does not yet identify cases or verify court data.</p>
+      <p className="text-xs text-neutral-500 dark:text-neutral-400">Text extraction and English OCR run in your browser. Exact advocate-abbreviation hits create evidence-linked review candidates. OCR is English-only; candidates are not confirmed cases until reviewed.</p>
     </div>
   );
 }
