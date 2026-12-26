@@ -198,12 +198,12 @@ export default function PdfArchive() {
           pageRecord = {
             page_number: pageNumber,
             extracted_text: '',
-          const regexSpecial = new Set(['.', '*', '+', '?', '^', '$', '{', '}', '(', ')', '|', '[', ']', String.fromCharCode(92)]);
-          const safeAbbr = abbreviation.trim().split('').map((ch) => regexSpecial.has(ch) ? String.fromCharCode(92) + ch : ch).join('');
+            character_count: 0,
+            extraction_method: 'none',
             extraction_status: 'failed',
-          const casePattern = /\b(?:WP|W\.?P\.?|PIL|CRA|CR|FA|SA|AO|RCS|SCS|LPA|COMAP|MCA|REV|ARB|IA|CA|CP|APL|APPL)[\s()./-]*[A-Z]{0,5}[\s/-]*\d{1,6}\s*(?:OF|\/)\s*\d{2,4}\b/gi;
+          };
         }
-          const candidateLines = pageRecord.extracted_text.split(/\r?\n/).map((line) => line.trim()).filter((line) => pattern.test(line));
+
         const { data: savedPage, error: saveError } = await supabase
           .from('cause_list_pages')
           .upsert({
@@ -214,14 +214,15 @@ export default function PdfArchive() {
           .select('id, page_number, extracted_text, character_count, extraction_method, extraction_status')
           .single();
 
-        if (saveError || !savedPage) throw new Error(`Could not save page ${pageNumber}: ${saveError?.message ?? 'unknown database error'}`);
+        if (saveError || !savedPage) throw new Error('Could not save page ' + pageNumber + ': ' + (saveError?.message ?? 'unknown database error'));
         extracted.push(savedPage as ExtractedPage);
         if (pageRecord.extraction_status === 'text_extracted' && pageRecord.extracted_text) {
-          const safeAbbr = abbreviation.trim().split('').map((ch) => '.*+?^$' + String.fromCharCode(123) + '()|[]\\'.includes(ch) ? '\\' + ch : ch).join('');
+          const regexSpecial = new Set(['.', '*', '+', '?', '^', '$', '{', '}', '(', ')', '|', '[', ']', String.fromCharCode(92)]);
+          const safeAbbr = abbreviation.trim().split('').map((ch) => regexSpecial.has(ch) ? String.fromCharCode(92) + ch : ch).join('');
           const pattern = new RegExp('(^|[^A-Za-z0-9])' + safeAbbr + '(?=$|[^A-Za-z0-9])', 'i');
-          const casePattern = /\\b(?:WP|W\\.?P\\.?|PIL|CRA|CR|FA|SA|AO|RCS|SCS|LPA|COMAP|MCA|REV|ARB|IA|CA|CP|APL|APPL)[\\s()./-]*[A-Z]{0,5}[\\s/-]*\\d{1,6}\\s*(?:OF|\\/)\\s*\\d{2,4}\\b/gi;
-          // One candidate per visual line keeps the advocate hit tied to its row.
-          const candidateLines = pageRecord.extracted_text.split(/\\r?\\n/).map((line) => line.trim()).filter((line) => pattern.test(line));
+          const casePattern = /\b(?:WP|W\.?P\.?|PIL|CRA|CR|FA|SA|AO|RCS|SCS|LPA|COMAP|MCA|REV|ARB|IA|CA|CP|APL|APPL)[\s()./-]*[A-Z]{0,5}[\s/-]*\d{1,6}\s*(?:OF|\/)\s*\d{2,4}\b/gi;
+          // One candidate per reconstructed visual line keeps the advocate hit tied to its row.
+          const candidateLines = pageRecord.extracted_text.split(/\r?\n/).map((line) => line.trim()).filter((line) => pattern.test(line));
           for (const line of candidateLines) {
             const caseNumber = line.match(casePattern)?.[0] ?? null;
             const fullNameSeen = abbreviationFullName.length > 3 && line.toLowerCase().includes(abbreviationFullName.toLowerCase());
