@@ -206,7 +206,7 @@ export default function PdfArchive() {
         if (saveError || !savedPage) throw new Error(`Could not save page ${pageNumber}: ${saveError?.message ?? 'unknown database error'}`);
         extracted.push(savedPage as ExtractedPage);
         if (pageRecord.extraction_status === 'text_extracted' && pageRecord.extracted_text) {
-          const safeAbbr = abbreviation.replace(/[.*+?^${}()|[\]\\]/g, '\\        extracted.push(savedPage as ExtractedPage);');
+          const safeAbbr = abbreviation.trim().replaceAll('.', '\\.');
           const pattern = new RegExp('(^|[^A-Za-z0-9])' + safeAbbr + '(?=$|[^A-Za-z0-9])', 'gi');
           const casePattern = /\b(?:WP|W\.?P\.?|PIL|CRA|CR|FA|SA|AO|RCS|SCS|LPA|COMAP|MCA|REV|ARB|IA|CA|CP)[\s()./-]*[A-Z]{0,5}[\s/-]*\d{1,6}\s*(?:OF|\/)\s*\d{2,4}\b/gi;
           for (const hit of pageRecord.extracted_text.matchAll(pattern)) {
