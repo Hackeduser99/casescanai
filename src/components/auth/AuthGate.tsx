@@ -1,4 +1,5 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
 import { Outlet } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
 import { LockKeyhole } from 'lucide-react';
