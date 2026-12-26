@@ -3,7 +3,7 @@ import { Menu, Search, Bell, Sun, Moon, ChevronDown, User, LogOut } from 'lucide
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useTheme } from '../../context/ThemeContext';
 import { NAV_ITEMS } from './Sidebar';
-import { supabase } from '@/lib/supabase';
+import { supabase } from '../../lib/supabase';
 
 function useClickOutside(onAway: () => void) {
   const ref = useRef<HTMLDivElement>(null);
