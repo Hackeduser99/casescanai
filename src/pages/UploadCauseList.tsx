@@ -120,7 +120,7 @@ export default function UploadCauseList() {
         throw recordError;
       }
 
-      setMessage('PDF securely uploaded and added to your archive. Automatic extraction is the next processing stage.');
+      setMessage('PDF securely uploaded and added to your archive. Next, open PDF Archive and select Extract + match to run text extraction, English OCR and advocate matching.');
       setSelected(null);
       if (inputRef.current) inputRef.current.value = '';
     } catch (caught) {
@@ -216,7 +216,7 @@ export default function UploadCauseList() {
             <button className="btn-primary mt-4 w-full justify-center" onClick={() => void uploadFile()} disabled={!selected || !advocateId || uploading || loadingAdvocates}>
               <UploadCloud className="h-4 w-4" />{uploading ? 'Uploading securely…' : 'Upload PDF'}
             </button>
-            <p className="mt-2 text-center text-xs text-neutral-500 dark:text-neutral-400">Upload and archive are live. PDF text extraction is not enabled yet.</p>
+            <p className="mt-2 text-center text-xs text-neutral-500 dark:text-neutral-400">Upload is live. Extraction, English OCR and advocate matching run from PDF Archive.</p>
           </div>
         </div>
       </div>
