@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import os
 import re
 import urllib.error
@@ -97,8 +98,9 @@ class handler(BaseHTTPRequestHandler):
                 "results": results,
                 "note": "Archive-only results. The archive contains decided judgments and can lag live court records by a few months. A name match is not proof that this is the same case; verify the case number, parties and source document.",
             })
-        except Exception:
-            return json_response(self, 502, {"error": "The Bharat Courts archive search could not be completed. Please retry later."})
+        except Exception as exc:
+            logging.exception("Bharat Courts archive lookup failed (%s)", type(exc).__name__)
+            return json_response(self, 502, {"error": "The Bharat Courts archive service failed while searching. Please retry shortly."})
 
     def do_OPTIONS(self):
         self.send_response(204)
