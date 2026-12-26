@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Search, Filter, FolderOpen, RefreshCw, Landmark, ExternalLink } from 'lucide-react';
+import { Search, Filter, FolderOpen, RefreshCw, Landmark, CheckCircle2, XCircle, Save } from 'lucide-react';
 import { PageHeader, EmptyState, Badge } from '../components/ui/Primitives';
 import { supabase } from '../lib/supabase';
 
@@ -13,12 +13,21 @@ interface ArchiveHit {
   judges: string[]; citation: string; disposal_nature: string; source: string;
 }
 interface ArchiveResponse { results: ArchiveHit[]; note: string; error?: string; }
+interface ArchiveReview {
+  id: string; archive_case_id: string | null; archive_cnr: string | null; archive_title: string;
+  decision_date: string | null; match_status: 'pending_review' | 'confirmed_same_case' | 'rejected_not_same_case';
+}
 const STATUS_OPTIONS = ['All statuses', 'unverified', 'pending', 'disposed', 'unknown'] as const;
 const STATUS_STYLES: Record<string, string> = {
   unverified: 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300',
   pending: 'bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300',
   disposed: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300',
   unknown: 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400',
+};
+const REVIEW_LABELS: Record<ArchiveReview['match_status'], string> = {
+  pending_review: 'Saved · awaiting review',
+  confirmed_same_case: 'Confirmed same case',
+  rejected_not_same_case: 'Rejected · different case',
 };
 function yearFromCaseNumber(value: string) {
   const match = value.match(/(?:19|20)\d{2}(?!.*(?:19|20)\d{2})/);
@@ -34,6 +43,9 @@ export default function MyCases() {
   const [archiveBusy, setArchiveBusy] = useState<string | null>(null);
   const [archiveErrors, setArchiveErrors] = useState<Record<string, string>>({});
   const [archiveResults, setArchiveResults] = useState<Record<string, ArchiveResponse>>({});
+  const [archiveReviews, setArchiveReviews] = useState<Record<string, ArchiveReview[]>>({});
+  const [reviewBusy, setReviewBusy] = useState<string | null>(null);
+  const [reviewErrors, setReviewErrors] = useState<Record<string, string>>({});
   const loadCases = useCallback(async () => {
     if (!supabase) { setError('Database connection is not configured.'); setLoading(false); return; }
     setLoading(true);
@@ -50,6 +62,15 @@ export default function MyCases() {
     const matches = !q || [item.case_number, item.petitioner ?? '', item.respondent ?? '', item.advocate_abbreviation].some((v) => v.toLowerCase().includes(q));
     return matches && (status === STATUS_OPTIONS[0] || item.case_status === status);
   }), [cases, query, status]);
+
+  async function loadArchiveReviews(caseId: string) {
+    if (!supabase) return;
+    const { data, error: readError } = await supabase.from('case_archive_matches')
+      .select('id, archive_case_id, archive_cnr, archive_title, decision_date, match_status')
+      .eq('case_id', caseId).order('created_at', { ascending: false });
+    if (readError) throw readError;
+    setArchiveReviews((v) => ({ ...v, [caseId]: (data ?? []) as ArchiveReview[] }));
+  }
 
   async function searchBharatCourts(item: CaseRow) {
     if (!supabase) return;
@@ -69,9 +90,48 @@ export default function MyCases() {
       const payload = await response.json() as ArchiveResponse;
       if (!response.ok) throw new Error(payload.error || 'Archive search failed.');
       setArchiveResults((v) => ({ ...v, [item.id]: payload }));
+      await loadArchiveReviews(item.id);
     } catch (caught) {
       setArchiveErrors((v) => ({ ...v, [item.id]: caught instanceof Error ? caught.message : 'Archive search failed.' }));
     } finally { setArchiveBusy(null); }
+  }
+
+  async function saveArchiveMatch(item: CaseRow, hit: ArchiveHit) {
+    if (!supabase) return;
+    const key = `${item.id}:${hit.case_id || hit.title}`;
+    setReviewBusy(key);
+    setReviewErrors((v) => ({ ...v, [item.id]: '' }));
+    try {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      const userId = sessionData.session?.user.id;
+      if (sessionError || !userId) throw new Error('Please sign in again.');
+      const { error: saveError } = await supabase.from('case_archive_matches').insert({
+        user_id: userId, case_id: item.id, archive_source: 'bharat_courts',
+        archive_case_id: hit.case_id || null, archive_cnr: hit.cnr || null,
+        archive_title: hit.title || 'Untitled judgment', decision_date: hit.decision_date || null,
+        archive_payload: hit, match_status: 'pending_review',
+      });
+      if (saveError) throw saveError;
+      await loadArchiveReviews(item.id);
+    } catch (caught) {
+      setReviewErrors((v) => ({ ...v, [item.id]: caught instanceof Error ? caught.message : 'Could not save archive match.' }));
+    } finally { setReviewBusy(null); }
+  }
+
+  async function reviewArchiveMatch(caseId: string, review: ArchiveReview, decision: ArchiveReview['match_status']) {
+    if (!supabase) return;
+    if (decision === 'confirmed_same_case' && !window.confirm('Confirm that this archived judgment is the same case? Check the case number and parties against an official court record first.')) return;
+    setReviewBusy(review.id);
+    setReviewErrors((v) => ({ ...v, [caseId]: '' }));
+    try {
+      const { error: updateError } = await supabase.from('case_archive_matches')
+        .update({ match_status: decision, reviewed_at: new Date().toISOString() })
+        .eq('id', review.id);
+      if (updateError) throw updateError;
+      await loadArchiveReviews(caseId);
+    } catch (caught) {
+      setReviewErrors((v) => ({ ...v, [caseId]: caught instanceof Error ? caught.message : 'Could not update review.' }));
+    } finally { setReviewBusy(null); }
   }
 
   return <div className="space-y-6">
@@ -109,18 +169,35 @@ export default function MyCases() {
           {archiveResults[item.id] && <div className="mt-4 space-y-3">
             <p className="text-xs text-neutral-500">{archiveResults[item.id].note}</p>
             {archiveResults[item.id].results.length === 0 ? <p className="rounded-lg bg-neutral-50 p-3 text-sm text-neutral-600 dark:bg-neutral-900 dark:text-neutral-400">No matching archived judgments found. This does not mean the case does not exist or is disposed.</p> :
-              archiveResults[item.id].results.map((hit, index) => <div key={hit.case_id || `${hit.title}-${index}`} className="rounded-lg border border-neutral-200 p-3 dark:border-neutral-800">
-                <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{hit.title || 'Untitled judgment'}</p>
-                <p className="mt-1 text-xs text-neutral-500">{hit.court} · {hit.decision_date || 'Date unavailable'}{hit.case_id ? ` · ${hit.case_id}` : ''}</p>
-                {hit.judges.length > 0 && <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">Bench: {hit.judges.join(', ')}</p>}
-                {hit.citation && <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">Citation: {hit.citation}</p>}
-                {hit.disposal_nature && <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">Outcome in archive: {hit.disposal_nature}</p>}
-                {hit.cnr && <p className="mt-1 text-xs text-neutral-500">CNR: {hit.cnr}</p>}
-                <p className="mt-2 flex items-center gap-1 text-[11px] text-neutral-500">Source: Bharat Courts · Indian High Court Judgments archive</p>
-              </div>)}
+              archiveResults[item.id].results.map((hit, index) => {
+                const saved = (archiveReviews[item.id] ?? []).find((review) =>
+                  review.archive_case_id ? review.archive_case_id === hit.case_id : review.archive_title === (hit.title || 'Untitled judgment'));
+                const savingKey = `${item.id}:${hit.case_id || hit.title}`;
+                return <div key={hit.case_id || `${hit.title}-${index}`} className="rounded-lg border border-neutral-200 p-3 dark:border-neutral-800">
+                  <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{hit.title || 'Untitled judgment'}</p>
+                  <p className="mt-1 text-xs text-neutral-500">{hit.court} · {hit.decision_date || 'Date unavailable'}{hit.case_id ? ` · ${hit.case_id}` : ''}</p>
+                  {hit.judges.length > 0 && <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">Bench: {hit.judges.join(', ')}</p>}
+                  {hit.citation && <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">Citation: {hit.citation}</p>}
+                  {hit.disposal_nature && <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">Outcome in archive: {hit.disposal_nature}</p>}
+                  {hit.cnr && <p className="mt-1 text-xs text-neutral-500">CNR: {hit.cnr}</p>}
+                  <p className="mt-2 text-[11px] text-neutral-500">Source: Bharat Courts · Indian High Court Judgments archive</p>
+                  {saved ? <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <Badge className={saved.match_status === 'confirmed_same_case' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300' : saved.match_status === 'rejected_not_same_case' ? 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400' : 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'}>{REVIEW_LABELS[saved.match_status]}</Badge>
+                    {saved.match_status === 'pending_review' && <>
+                      <button className="btn-secondary text-xs" disabled={reviewBusy === saved.id} onClick={() => void reviewArchiveMatch(item.id, saved, 'confirmed_same_case')}><CheckCircle2 className="h-3.5 w-3.5" /> Confirm same case</button>
+                      <button className="btn-secondary text-xs" disabled={reviewBusy === saved.id} onClick={() => void reviewArchiveMatch(item.id, saved, 'rejected_not_same_case')}><XCircle className="h-3.5 w-3.5" /> Not the same case</button>
+                    </>}
+                  </div> : <button className="btn-secondary mt-3 text-xs" disabled={reviewBusy === savingKey} onClick={() => void saveArchiveMatch(item, hit)}><Save className="h-3.5 w-3.5" /> {reviewBusy === savingKey ? 'Saving…' : 'Save for review'}</button>}
+                </div>;
+              })}
           </div>}
+          {reviewErrors[item.id] && <p role="alert" className="mt-3 text-xs text-red-600 dark:text-red-400">{reviewErrors[item.id]}</p>}
+          {archiveReviews[item.id]?.length ? <div className="mt-4 rounded-lg bg-neutral-50 p-3 dark:bg-neutral-900">
+            <p className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">Saved archive review history</p>
+            <div className="mt-2 space-y-1">{archiveReviews[item.id].map((review) => <p key={review.id} className="text-xs text-neutral-600 dark:text-neutral-400">{REVIEW_LABELS[review.match_status]} · {review.archive_title}</p>)}</div>
+          </div> : null}
         </div>
       </div>)}
-      <p className="text-xs text-neutral-500">Archive results are historical research leads, not live case status. Verify every match against the official court record. Archive data may be delayed.</p></div>}
+      <p className="text-xs text-neutral-500">Archive results are historical research leads, not live case status. Confirm only after checking the case number and parties against an official court record. Archive data may be delayed. Reviewing an archive match never changes the case status.</p></div>}
   </div>;
 }
