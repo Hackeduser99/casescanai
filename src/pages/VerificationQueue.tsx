@@ -97,7 +97,7 @@ export default function VerificationQueue() {
       {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300">{error}</p>}
       {notice && <p role="status" className="rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-800 dark:bg-blue-950/40 dark:text-blue-300">{notice}</p>}
       {loading ? <div className="card p-8 text-center text-sm text-neutral-500">Loading review candidates…</div> :
-        items.length === 0 ? <div className="card"><EmptyState icon={<ShieldCheck className="h-6 w-6" />} title="No candidates awaiting review" description="Run Extract + match on an archived PDF. Exact advocate abbreviation hits will appear here." /></div> :
+        items.length === 0 ? <div className="card"><EmptyState icon={<ShieldCheck className="h-6 w-6" />} title="No candidates awaiting review" description="Run AI Scan PDF from an archived cause list. Gemini-identified case rows and their extracted attributes will appear here for manual verification." /></div> :
         <div className="space-y-4">{items.map((item) => {
           const edit = edits[item.id] ?? { caseNumber: item.case_number ?? '', petitioner: '', respondent: '' };
           return <div className="card p-5" key={item.id}>
