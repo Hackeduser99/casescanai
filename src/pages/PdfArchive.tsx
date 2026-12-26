@@ -156,11 +156,22 @@ export default function PdfArchive() {
         try {
           const page = await pdf.getPage(pageNumber);
           const textContent = await page.getTextContent();
-          const text = textContent.items
-            .map((item) => ('str' in item ? item.str : ''))
-            .join(' ')
-            .replace(/\s+/g, ' ')
-            .trim();
+          // Keep PDF coordinates and reconstruct visual lines instead of
+          // flattening every column into one long string.
+          const positionedItems = textContent.items
+            .filter((item): item is import('pdfjs-dist/types/src/display/api').TextItem => 'str' in item && Boolean(item.str.trim()))
+            .map((item) => ({ text: item.str.trim(), x: item.transform[4], y: item.transform[5] }))
+            .sort((a, b) => Math.abs(b.y - a.y) > 2.5 ? b.y - a.y : a.x - b.x);
+          const lines: Array<{ y: number; items: typeof positionedItems }> = [];
+          for (const item of positionedItems) {
+            let line = lines.find((entry) => Math.abs(entry.y - item.y) <= 2.5);
+            if (!line) { line = { y: item.y, items: [] }; lines.push(line); }
+            line.items.push(item);
+          }
+          const layoutLines = lines
+            .map((line) => line.items.sort((a, b) => a.x - b.x).map((item) => item.text).join('  '))
+            .filter(Boolean);
+          const text = layoutLines.join('\\n').replace(/[ \\t]+/g, ' ').trim();
           if (text.length === 0) {
             ocrPages += 1;
             if (!ocrWorker) ocrWorker = await createWorker('eng');
@@ -206,15 +217,22 @@ export default function PdfArchive() {
         if (saveError || !savedPage) throw new Error(`Could not save page ${pageNumber}: ${saveError?.message ?? 'unknown database error'}`);
         extracted.push(savedPage as ExtractedPage);
         if (pageRecord.extraction_status === 'text_extracted' && pageRecord.extracted_text) {
-          const safeAbbr = abbreviation.trim().replaceAll('.', '\\.');
-          const pattern = new RegExp('(^|[^A-Za-z0-9])' + safeAbbr + '(?=$|[^A-Za-z0-9])', 'gi');
-          const casePattern = /\b(?:WP|W\.?P\.?|PIL|CRA|CR|FA|SA|AO|RCS|SCS|LPA|COMAP|MCA|REV|ARB|IA|CA|CP)[\s()./-]*[A-Z]{0,5}[\s/-]*\d{1,6}\s*(?:OF|\/)\s*\d{2,4}\b/gi;
-          for (const hit of pageRecord.extracted_text.matchAll(pattern)) {
-            const pos = hit.index ?? 0;
-            const evidence = pageRecord.extracted_text.slice(Math.max(0, pos - 180), Math.min(pageRecord.extracted_text.length, pos + abbreviation.length + 180)).trim();
-            const caseNumber = evidence.match(casePattern)?.[0] ?? null;
-            const fullNameSeen = abbreviationFullName.length > 3 && evidence.toLowerCase().includes(abbreviationFullName.toLowerCase());
-            const { error: candidateError } = await supabase.from('cause_list_case_candidates').insert({ document_id: document.id, page_id: savedPage.id, user_id: userResult.user.id, advocate_abbreviation_id: document.advocate_abbreviation_id, advocate_abbreviation: abbreviation, case_number: caseNumber, advocate_text: abbreviationFullName || abbreviation, evidence_text: evidence, page_number: pageNumber, confidence: fullNameSeen ? 0.82 : caseNumber ? 0.72 : 0.52, match_reason: caseNumber ? 'Exact abbreviation near a case-number pattern; verify against PDF.' : 'Exact abbreviation found; case number needs manual identification.' });
+          const safeAbbr = abbreviation.trim().split('').map((ch) => '.*+?^$' + String.fromCharCode(123) + '()|[]\\'.includes(ch) ? '\\' + ch : ch).join('');
+          const pattern = new RegExp('(^|[^A-Za-z0-9])' + safeAbbr + '(?=$|[^A-Za-z0-9])', 'i');
+          const casePattern = /\\b(?:WP|W\\.?P\\.?|PIL|CRA|CR|FA|SA|AO|RCS|SCS|LPA|COMAP|MCA|REV|ARB|IA|CA|CP|APL|APPL)[\\s()./-]*[A-Z]{0,5}[\\s/-]*\\d{1,6}\\s*(?:OF|\\/)\\s*\\d{2,4}\\b/gi;
+          // One candidate per visual line keeps the advocate hit tied to its row.
+          const candidateLines = pageRecord.extracted_text.split(/\\r?\\n/).map((line) => line.trim()).filter((line) => pattern.test(line));
+          for (const line of candidateLines) {
+            const caseNumber = line.match(casePattern)?.[0] ?? null;
+            const fullNameSeen = abbreviationFullName.length > 3 && line.toLowerCase().includes(abbreviationFullName.toLowerCase());
+            const confidence = fullNameSeen && caseNumber ? 0.82 : caseNumber ? 0.68 : 0.45;
+            const { error: candidateError } = await supabase.from('cause_list_case_candidates').insert({
+              document_id: document.id, page_id: savedPage.id, user_id: userResult.user.id,
+              advocate_abbreviation_id: document.advocate_abbreviation_id, advocate_abbreviation: abbreviation,
+              case_number: caseNumber, advocate_text: abbreviationFullName || abbreviation,
+              evidence_text: line, page_number: pageNumber, confidence,
+              match_reason: 'Advocate abbreviation found on the same extracted visual line. Check the original PDF row and correct case details before approval.',
+            });
             if (candidateError) throw new Error('Could not save page ' + pageNumber + ' match: ' + candidateError.message);
             candidateCount += 1;
           }
