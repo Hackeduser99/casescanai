@@ -29,7 +29,7 @@ interface ExtractedPage {
   page_number: number;
   extracted_text: string;
   character_count: number;
-  extraction_method: 'pdfjs_text_layer' | 'ocr' | 'none';
+  extraction_method: 'pdfjs_text_layer' | 'ocr' | 'gemini_vision' | 'none';
   extraction_status: 'text_extracted' | 'needs_ocr' | 'failed';
 }
 
