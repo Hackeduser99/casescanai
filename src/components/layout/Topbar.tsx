@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Menu, Search, Bell, Sun, Moon, ChevronDown, User, LogOut, CircleHelp } from 'lucide-react';
+import { Menu, Search, Bell, Sun, Moon, ChevronDown, User, LogOut } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useTheme } from '../../context/ThemeContext';
 import { NAV_ITEMS } from './Sidebar';
+import { supabase } from '@/lib/supabase';
 
 function useClickOutside(onAway: () => void) {
   const ref = useRef<HTMLDivElement>(null);
@@ -93,7 +94,9 @@ export function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
                   Advocate A. Kumar
                 </p>
                 <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                  Demo profile - not connected to an account
+                  {supabase
+                    ? 'Signed in - demo profile name only'
+                    : 'Demo profile - not connected to an account'}
                 </p>
               </div>
               <button
@@ -106,21 +109,16 @@ export function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
               >
                 <User className="h-4 w-4" /> Profile (settings)
               </button>
-              <button
-                className="flex w-full items-center gap-2 px-4 py-2.5 text-sm text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                onClick={() => setProfileOpen(false)}
-                role="menuitem"
-                title="Authentication is not implemented in this phase"
-              >
-                <CircleHelp className="h-4 w-4" /> Sign out (unavailable)
-              </button>
               <div className="border-t border-neutral-200 dark:border-neutral-800">
                 <button
-                  className="flex w-full items-center gap-2 px-4 py-2.5 text-sm text-neutral-500"
+                  className="flex w-full items-center gap-2 px-4 py-2.5 text-sm text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
                   role="menuitem"
-                  disabled
+                  onClick={async () => {
+                    setProfileOpen(false);
+                    if (supabase) await supabase.auth.signOut();
+                  }}
                 >
-                  <LogOut className="h-4 w-4" /> No active session
+                  <LogOut className="h-4 w-4" /> Sign out
                 </button>
               </div>
             </div>
