@@ -7,6 +7,12 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler
 
+# Serverless runtimes may expose an empty HOME. DuckDB needs a writable
+# home directory to install/load its httpfs extension.
+if not os.environ.get("HOME"):
+    os.environ["HOME"] = "/tmp"
+os.environ.setdefault("XDG_CACHE_HOME", "/tmp/.cache")
+
 from bharat_courts import ArchiveClient
 
 
@@ -73,7 +79,7 @@ class handler(BaseHTTPRequestHandler):
                 return json_response(self, 400, {"error": "Enter a valid case year."})
             if not isinstance(parties, list):
                 return json_response(self, 400, {"error": "Invalid party search."})
-            parties = [re.sub(r"\s+", " ", str(p)).strip()[:120] for p in parties]
+            parties = [re.sub(r"\\s+", " ", str(p)).strip()[:120] for p in parties]
             parties = list(dict.fromkeys(p for p in parties if len(p) >= 3))[:2]
             if not parties:
                 return json_response(self, 400, {"error": "A petitioner or respondent name is needed for archive search."})
