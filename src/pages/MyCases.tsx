@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Search, Filter, FolderOpen, RefreshCw } from 'lucide-react';
+import { Search, Filter, FolderOpen, RefreshCw, Landmark, ExternalLink } from 'lucide-react';
 import { PageHeader, EmptyState, Badge } from '../components/ui/Primitives';
 import { supabase } from '../lib/supabase';
 
@@ -8,6 +8,11 @@ interface CaseRow {
   advocate_abbreviation: string; case_status: 'unverified' | 'pending' | 'disposed' | 'unknown';
   last_seen_at: string;
 }
+interface ArchiveHit {
+  title: string; case_id: string; cnr: string; court: string; decision_date: string;
+  judges: string[]; citation: string; disposal_nature: string; source: string;
+}
+interface ArchiveResponse { results: ArchiveHit[]; note: string; error?: string; }
 const STATUS_OPTIONS = ['All statuses', 'unverified', 'pending', 'disposed', 'unknown'] as const;
 const STATUS_STYLES: Record<string, string> = {
   unverified: 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300',
@@ -15,12 +20,20 @@ const STATUS_STYLES: Record<string, string> = {
   disposed: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300',
   unknown: 'bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400',
 };
+function yearFromCaseNumber(value: string) {
+  const match = value.match(/(?:19|20)\d{2}(?!.*(?:19|20)\d{2})/);
+  return match?.[0] ?? '';
+}
 export default function MyCases() {
   const [cases, setCases] = useState<CaseRow[]>([]);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<string>(STATUS_OPTIONS[0]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [archiveYears, setArchiveYears] = useState<Record<string, string>>({});
+  const [archiveBusy, setArchiveBusy] = useState<string | null>(null);
+  const [archiveErrors, setArchiveErrors] = useState<Record<string, string>>({});
+  const [archiveResults, setArchiveResults] = useState<Record<string, ArchiveResponse>>({});
   const loadCases = useCallback(async () => {
     if (!supabase) { setError('Database connection is not configured.'); setLoading(false); return; }
     setLoading(true);
@@ -37,8 +50,32 @@ export default function MyCases() {
     const matches = !q || [item.case_number, item.petitioner ?? '', item.respondent ?? '', item.advocate_abbreviation].some((v) => v.toLowerCase().includes(q));
     return matches && (status === STATUS_OPTIONS[0] || item.case_status === status);
   }), [cases, query, status]);
+
+  async function searchBharatCourts(item: CaseRow) {
+    if (!supabase) return;
+    setArchiveBusy(item.id);
+    setArchiveErrors((v) => ({ ...v, [item.id]: '' }));
+    try {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (sessionError || !token) throw new Error('Please sign in again.');
+      const year = (archiveYears[item.id] ?? yearFromCaseNumber(item.case_number)).trim();
+      const parties = [item.petitioner, item.respondent].filter((name): name is string => Boolean(name?.trim()));
+      const response = await fetch('/api/bharat_courts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ year, parties }),
+      });
+      const payload = await response.json() as ArchiveResponse;
+      if (!response.ok) throw new Error(payload.error || 'Archive search failed.');
+      setArchiveResults((v) => ({ ...v, [item.id]: payload }));
+    } catch (caught) {
+      setArchiveErrors((v) => ({ ...v, [item.id]: caught instanceof Error ? caught.message : 'Archive search failed.' }));
+    } finally { setArchiveBusy(null); }
+  }
+
   return <div className="space-y-6">
-    <PageHeader title="My Cases" description="Your verified case register, with the source appearance date and current verification state."
+    <PageHeader title="My Cases" description="Your verified case register, with source appearance dates and court-archive research."
       actions={<button className="btn-secondary" onClick={() => void loadCases()} disabled={loading}><RefreshCw className="h-4 w-4" /> Refresh</button>} />
     {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300">{error}</p>}
     <div className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center">
@@ -48,12 +85,42 @@ export default function MyCases() {
     </div>
     {loading ? <div className="card p-8 text-center text-sm text-neutral-500">Loading your cases…</div> :
       filtered.length === 0 ? <div className="card"><EmptyState icon={<FolderOpen className="h-6 w-6" />} title="No cases found" description={cases.length ? 'No cases match your search or filter.' : 'Approved cases from the Verification Queue will appear here.'} /></div> :
-      <div className="card overflow-hidden"><div className="overflow-x-auto"><table className="w-full min-w-[760px] text-sm">
-        <thead className="border-b border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-800/50"><tr>
-          <th className="table-head px-5 py-3">Case Number</th><th className="table-head px-5 py-3">Petitioner</th><th className="table-head px-5 py-3">Respondent</th><th className="table-head px-5 py-3">Advocate</th><th className="table-head px-5 py-3">Last Seen</th><th className="table-head px-5 py-3">Status</th>
-        </tr></thead><tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">{filtered.map((item) => <tr key={item.id}>
-          <td className="px-5 py-3.5 font-medium">{item.case_number}</td><td className="px-5 py-3.5">{item.petitioner || '—'}</td><td className="px-5 py-3.5">{item.respondent || '—'}</td><td className="px-5 py-3.5">{item.advocate_abbreviation}</td><td className="px-5 py-3.5">{new Date(item.last_seen_at).toLocaleDateString()}</td>
-          <td className="px-5 py-3.5"><Badge className={STATUS_STYLES[item.case_status]}>{item.case_status}</Badge></td>
-        </tr>)}</tbody></table></div><div className="border-t border-neutral-200 px-5 py-3 text-xs text-neutral-500">Showing {filtered.length} of {cases.length} saved cases. Court status is not yet connected to an official source.</div></div>}
+      <div className="space-y-4">{filtered.map((item) => <div className="card overflow-hidden" key={item.id}>
+        <div className="flex flex-wrap items-start justify-between gap-3 p-5">
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold text-neutral-900 dark:text-neutral-100">{item.case_number}</p>
+            <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">{item.petitioner || 'Unknown petitioner'} <span className="text-neutral-400">v.</span> {item.respondent || 'Unknown respondent'}</p>
+            <p className="mt-2 text-xs text-neutral-500">Advocate {item.advocate_abbreviation} · Last seen {new Date(item.last_seen_at).toLocaleDateString()}</p>
+          </div>
+          <Badge className={STATUS_STYLES[item.case_status]}>{item.case_status}</Badge>
+        </div>
+        <div className="border-t border-neutral-200 px-5 py-4 dark:border-neutral-800">
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="text-xs font-medium text-neutral-600 dark:text-neutral-400">Case year
+              <input className="input mt-1 w-28" inputMode="numeric" maxLength={4} placeholder="2024"
+                value={archiveYears[item.id] ?? yearFromCaseNumber(item.case_number)}
+                onChange={(e) => setArchiveYears((v) => ({ ...v, [item.id]: e.target.value.replace(/[^0-9]/g, '').slice(0, 4) }))} />
+            </label>
+            <button className="btn-secondary" disabled={archiveBusy === item.id} onClick={() => void searchBharatCourts(item)}>
+              <Landmark className="h-4 w-4" /> {archiveBusy === item.id ? 'Searching archive…' : 'Search Bharat Courts archive'}
+            </button>
+          </div>
+          {archiveErrors[item.id] && <p role="alert" className="mt-3 text-xs text-red-600 dark:text-red-400">{archiveErrors[item.id]}</p>}
+          {archiveResults[item.id] && <div className="mt-4 space-y-3">
+            <p className="text-xs text-neutral-500">{archiveResults[item.id].note}</p>
+            {archiveResults[item.id].results.length === 0 ? <p className="rounded-lg bg-neutral-50 p-3 text-sm text-neutral-600 dark:bg-neutral-900 dark:text-neutral-400">No matching archived judgments found. This does not mean the case does not exist or is disposed.</p> :
+              archiveResults[item.id].results.map((hit, index) => <div key={hit.case_id || `${hit.title}-${index}`} className="rounded-lg border border-neutral-200 p-3 dark:border-neutral-800">
+                <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">{hit.title || 'Untitled judgment'}</p>
+                <p className="mt-1 text-xs text-neutral-500">{hit.court} · {hit.decision_date || 'Date unavailable'}{hit.case_id ? ` · ${hit.case_id}` : ''}</p>
+                {hit.judges.length > 0 && <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">Bench: {hit.judges.join(', ')}</p>}
+                {hit.citation && <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">Citation: {hit.citation}</p>}
+                {hit.disposal_nature && <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">Outcome in archive: {hit.disposal_nature}</p>}
+                {hit.cnr && <p className="mt-1 text-xs text-neutral-500">CNR: {hit.cnr}</p>}
+                <p className="mt-2 flex items-center gap-1 text-[11px] text-neutral-500">Source: Bharat Courts · Indian High Court Judgments archive</p>
+              </div>)}
+          </div>}
+        </div>
+      </div>)}
+      <p className="text-xs text-neutral-500">Archive results are historical research leads, not live case status. Verify every match against the official court record. Archive data may be delayed.</p></div>}
   </div>;
 }
