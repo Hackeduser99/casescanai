@@ -6,7 +6,7 @@ import { supabase } from '../lib/supabase';
 interface CaseRow {
   id: string; case_number: string; petitioner: string | null; respondent: string | null;
   advocate_abbreviation: string; case_status: 'unverified' | 'pending' | 'disposed' | 'unknown';
-  last_seen_at: string;
+  last_seen_at: string; next_hearing_date: string | null; source_document_id: string | null; source_page_number: number | null; hearing_date_source_page: number | null;
 }
 interface ArchiveHit {
   title: string; case_id: string; cnr: string; court: string; decision_date: string;
@@ -50,7 +50,7 @@ export default function MyCases() {
     if (!supabase) { setError('Database connection is not configured.'); setLoading(false); return; }
     setLoading(true);
     const { data, error: loadError } = await supabase.from('cases')
-      .select('id, case_number, petitioner, respondent, advocate_abbreviation, case_status, last_seen_at')
+      .select('id, case_number, petitioner, respondent, advocate_abbreviation, case_status, last_seen_at, next_hearing_date, source_document_id, source_page_number, hearing_date_source_page')
       .order('last_seen_at', { ascending: false });
     if (loadError) setError(loadError.message);
     else { setCases((data ?? []) as CaseRow[]); setError(''); }
@@ -63,7 +63,7 @@ export default function MyCases() {
     return matches && (status === STATUS_OPTIONS[0] || item.case_status === status);
   }), [cases, query, status]);
 
-  async function loadArchiveReviews(caseId: string) {
+  async function saveNextHearing(item: CaseRow, date: string, page: string) {\n    if (!supabase) return;\n    const pageNumber = Number(page);\n    if (date && (!item.source_document_id || !Number.isInteger(pageNumber) || pageNumber < 1)) { setError('A valid source PDF page is required to save a hearing date.'); return; }\n    const { error: updateError } = await supabase.from('cases').update({ next_hearing_date: date || null, hearing_date_source_document_id: date ? item.source_document_id : null, hearing_date_source_page: date ? pageNumber : null, hearing_date_verified_at: date ? new Date().toISOString() : null }).eq('id', item.id);\n    if (updateError) { setError(updateError.message); return; }\n    setCases((rows) => rows.map((row) => row.id === item.id ? { ...row, next_hearing_date: date || null, hearing_date_source_page: date ? pageNumber : null } : row));\n    setError('');\n  }\n\n  async function loadArchiveReviews(caseId: string) {
     if (!supabase) return;
     const { data, error: readError } = await supabase.from('case_archive_matches')
       .select('id, archive_case_id, archive_cnr, archive_title, decision_date, match_status')
@@ -150,7 +150,7 @@ export default function MyCases() {
           <div className="min-w-0 flex-1">
             <p className="font-semibold text-neutral-900 dark:text-neutral-100">{item.case_number}</p>
             <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">{item.petitioner || 'Unknown petitioner'} <span className="text-neutral-400">v.</span> {item.respondent || 'Unknown respondent'}</p>
-            <p className="mt-2 text-xs text-neutral-500">Advocate {item.advocate_abbreviation} · Last seen {new Date(item.last_seen_at).toLocaleDateString()}</p>
+            <p className="mt-2 text-xs text-neutral-500">Advocate {item.advocate_abbreviation} · Last seen {new Date(item.last_seen_at).toLocaleDateString()}</p>\n            <div className="mt-3 flex flex-wrap items-end gap-2 rounded-lg bg-neutral-50 p-3 dark:bg-neutral-900">\n              <label className="text-xs font-medium">Next hearing date (from official cause list)\n                <input type="date" className="input mt-1" value={item.next_hearing_date ?? ''} onChange={(e) => setCases((rows) => rows.map((row) => row.id === item.id ? { ...row, next_hearing_date: e.target.value || null } : row))} onBlur={(e) => void saveNextHearing(item, e.target.value, String(item.hearing_date_source_page ?? item.source_page_number ?? ''))} />\n              </label>\n              <span className="text-xs text-neutral-500">Source PDF page: {item.hearing_date_source_page ?? item.source_page_number ?? 'not recorded'}</span>\n            </div>
           </div>
           <Badge className={STATUS_STYLES[item.case_status]}>{item.case_status}</Badge>
         </div>
