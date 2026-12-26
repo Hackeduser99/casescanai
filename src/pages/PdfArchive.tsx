@@ -290,8 +290,13 @@ export default function PdfArchive() {
     setPageRows([]);
     setMessageForDocument(document.id, 'Gemini is reading the PDF layout and checking advocate-linked case rows. This may take a little while.');
     try {
+      const { data: pdfBlob, error: pdfError } = await supabase.storage.from('cause-lists').download(document.storage_path);
+      if (pdfError || !pdfBlob) throw new Error(pdfError?.message ?? 'Could not read the private PDF to verify its page count.');
+      const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await pdfBlob.arrayBuffer()) }).promise;
+      const expectedPages = pdf.numPages;
+      await pdf.destroy();
       const { data, error: scanError } = await supabase.functions.invoke('ai-scan-cause-list', {
-        body: { documentId: document.id },
+        body: { documentId: document.id, expectedPages },
       });
       if (scanError) {
         let detail = scanError.message || 'AI scan failed.';
