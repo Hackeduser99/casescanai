@@ -1,107 +1,25 @@
-import { useState } from 'react';
-import { FileText, Download, CalendarDays } from 'lucide-react';
-import { PageHeader, EmptyState, DemoDataNotice, FeatureUnavailableNotice } from '../components/ui/Primitives';
-
-const SAMPLE_HISTORY = [
-  { id: 'demo-rpt-1', label: 'Today (sample)', detail: 'No report generated yet' },
-  { id: 'demo-rpt-2', label: 'Yesterday (sample)', detail: 'No report generated yet' },
-  { id: 'demo-rpt-3', label: '2 days ago (sample)', detail: 'No report generated yet' },
-];
-
-function toInputDate(d: Date): string {
-  return d.toISOString().slice(0, 10);
-}
-
-export default function DailyReports() {
-  const [date, setDate] = useState(toInputDate(new Date()));
-
-  return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Daily Reports"
-        description="A daily summary of hearings, listings and updates for your cases."
-      />
-      <DemoDataNotice />
-
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        {/* Date selector + report preview */}
-        <div className="card space-y-5 p-5 lg:col-span-2">
-          <div>
-            <label htmlFor="report-date" className="mb-1.5 block text-sm font-medium text-neutral-700 dark:text-neutral-300">
-              Report date
-            </label>
-            <input
-              id="report-date"
-              type="date"
-              className="input sm:max-w-xs"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-            />
-          </div>
-
-          <div className="rounded-lg border border-neutral-200 p-5 dark:border-neutral-800">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-                Report for {date}
-              </h3>
-              <span className="badge bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-400">
-                Preview only
-              </span>
-            </div>
-            <div className="mt-4">
-              <EmptyState
-                icon={<CalendarDays className="h-6 w-6" />}
-                title="No report exists for this date"
-                description="Daily reports will be generated automatically once the backend processes your cause lists and hearings."
-              />
-            </div>
-          </div>
-
-          <div>
-            <FeatureUnavailableNotice>
-              Report generation and downloads are not implemented in this frontend-only phase.
-            </FeatureUnavailableNotice>
-            <button className="btn-primary mt-4" disabled title="Reports are not generated yet">
-              <Download className="h-4 w-4" /> Download Report
-            </button>
-          </div>
-        </div>
-
-        {/* History */}
-        <div className="card">
-          <div className="border-b border-neutral-200 px-5 py-4 dark:border-neutral-800">
-            <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-              Report History
-            </h2>
-          </div>
-          <ul className="divide-y divide-neutral-200 dark:divide-neutral-800">
-            {SAMPLE_HISTORY.map((r) => (
-              <li key={r.id} className="flex items-center justify-between gap-3 px-5 py-3.5">
-                <div className="flex min-w-0 items-center gap-3">
-                  <FileText className="h-5 w-5 shrink-0 text-neutral-400" />
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-neutral-900 dark:text-neutral-100">
-                      {r.label}
-                    </p>
-                    <p className="text-xs text-neutral-500 dark:text-neutral-400">{r.detail}</p>
-                  </div>
-                </div>
-                <button
-                  className="btn-secondary shrink-0 px-2.5 py-1.5"
-                  disabled
-                  title="Download is unavailable until real reports exist"
-                  aria-label={`Download ${r.label}`}
-                >
-                  <Download className="h-4 w-4" />
-                </button>
-              </li>
-            ))}
-          </ul>
-          <div className="border-t border-neutral-200 px-5 py-3 text-xs text-neutral-500 dark:border-neutral-800 dark:text-neutral-400">
-            History entries are samples for layout only.
-          </div>
-        </div>
-      </div>
-    </div>
-  );
+import { useEffect, useState } from 'react';
+import { CalendarDays, RefreshCw, FileText } from 'lucide-react';
+import { PageHeader, EmptyState } from '../components/ui/Primitives';
+import { supabase } from '../lib/supabase';
+interface Hearing { id:string; case_number:string; petitioner:string|null; respondent:string|null; advocate_abbreviation:string; next_hearing_date:string; hearing_date_source_page:number|null; }
+function todayLocal(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;}
+export default function DailyReports(){
+ const [date,setDate]=useState(todayLocal());const [hearings,setHearings]=useState<Hearing[]>([]);const [loading,setLoading]=useState(true);const [error,setError]=useState('');
+ async function load(){if(!supabase){setError('Database connection is not configured.');setLoading(false);return;}setLoading(true);
+ const {data,error:err}=await supabase.from('cases').select('id,case_number,petitioner,respondent,advocate_abbreviation,next_hearing_date,hearing_date_source_page').eq('next_hearing_date',date).order('case_number');
+ if(err)setError(err.message);else{setHearings((data??[]) as Hearing[]);setError('');}setLoading(false);}
+ useEffect(()=>{void load();},[date]);
+ return <div className="space-y-6">
+  <PageHeader title="Daily Reports" description="A date-wise list of cases scheduled for hearing, with client names and source-page traceability." actions={<button className="btn-secondary" onClick={()=>void load()} disabled={loading}><RefreshCw className="h-4 w-4"/> Refresh</button>}/>
+  <div className="card space-y-4 p-5"><label className="block text-sm font-medium">Report date<input type="date" className="input mt-1 sm:max-w-xs" value={date} onChange={e=>setDate(e.target.value)}/></label>
+   <div className="rounded-lg border border-neutral-200 p-4 dark:border-neutral-800"><div className="flex items-center justify-between gap-2"><h2 className="font-semibold">Hearings for {date}</h2><span className="text-xs text-neutral-500">{hearings.length} case{hearings.length===1?'':'s'}</span></div>
+    {error&&<p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
+    {loading?<p className="py-6 text-sm text-neutral-500">Loading report…</p>:hearings.length===0?<div className="py-6"><EmptyState icon={<CalendarDays className="h-6 w-6"/>} title="No verified hearings for this date" description="Once a next hearing date is recorded in My Cases from an official cause list, the case will appear here."/></div>:
+    <div className="mt-3 divide-y dark:divide-neutral-800">{hearings.map(h=><div key={h.id} className="py-3"><p className="font-semibold">{h.petitioner||'Unknown client'} <span className="font-normal text-neutral-400">v.</span> {h.respondent||'Unknown respondent'}</p><p className="mt-1 text-sm">{h.case_number}</p><p className="text-xs text-neutral-500">Advocate {h.advocate_abbreviation} · Source PDF page {h.hearing_date_source_page??'not recorded'}</p></div>)}</div>}
+   </div>
+   <p className="text-xs text-neutral-500">This report uses only saved next-hearing dates. It does not infer dates from old judgments or missing cause-list entries.</p>
+  </div>
+  <div className="text-xs text-neutral-500"><FileText className="mr-1 inline h-3.5 w-3.5"/>Report preview is live from your case register; PDF export and automatic 18:00 delivery are not enabled yet.</div>
+ </div>;
 }
