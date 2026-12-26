@@ -12,6 +12,7 @@ interface Candidate {
   case_number: string | null;
   petitioner: string | null;
   respondent: string | null;
+  extracted_attributes: Record<string, unknown> | null;
   advocate_text: string | null;
   evidence_text: string;
   page_number: number;
@@ -32,7 +33,7 @@ export default function VerificationQueue() {
     if (!supabase) { setError('Database connection is not configured.'); setLoading(false); return; }
     setLoading(true);
     const { data, error: loadError } = await supabase.from('cause_list_case_candidates')
-      .select('id, document_id, page_id, advocate_abbreviation_id, advocate_abbreviation, case_number, petitioner, respondent, advocate_text, evidence_text, page_number, confidence, match_reason, review_status')
+      .select('id, document_id, page_id, advocate_abbreviation_id, advocate_abbreviation, case_number, petitioner, respondent, extracted_attributes, advocate_text, evidence_text, page_number, confidence, match_reason, review_status')
       .eq('review_status', 'pending_review').order('created_at', { ascending: false });
     if (loadError) setError(loadError.message);
     else {
@@ -62,6 +63,7 @@ export default function VerificationQueue() {
           case_number: caseNumber,
           petitioner: edit.petitioner.trim() || null,
           respondent: edit.respondent.trim() || null,
+          extracted_attributes: item.extracted_attributes ?? {},
           advocate_abbreviation: item.advocate_abbreviation,
           advocate_abbreviation_id: item.advocate_abbreviation_id,
           source_document_id: item.document_id,
@@ -107,6 +109,19 @@ export default function VerificationQueue() {
               <Badge className="bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">Needs verification</Badge>
             </div>
             <p className="mt-3 text-xs text-neutral-600 dark:text-neutral-400">{item.match_reason}</p>
+            {item.extracted_attributes && Object.entries(item.extracted_attributes).some(([, value]) => value !== null && value !== '' && !(Array.isArray(value) && value.length === 0)) && (
+              <div className="mt-3 rounded-lg border border-neutral-200 p-3 dark:border-neutral-800">
+                <p className="mb-2 text-xs font-semibold text-neutral-800 dark:text-neutral-200">Gemini-extracted case attributes</p>
+                <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {Object.entries(item.extracted_attributes).filter(([, value]) => value !== null && value !== '' && !(Array.isArray(value) && value.length === 0)).map(([key, value]) => (
+                    <div key={key} className="min-w-0">
+                      <dt className="text-[11px] font-medium capitalize text-neutral-500">{key.replaceAll('_', ' ')}</dt>
+                      <dd className="break-words text-xs text-neutral-800 dark:text-neutral-200">{Array.isArray(value) ? value.join(', ') : typeof value === 'object' ? JSON.stringify(value) : String(value)}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            )}
             <div className="mt-3 rounded-lg border border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-900">
               <div className="mb-2 flex items-center gap-2 text-xs font-semibold"><FileText className="h-4 w-4" /> Evidence from page {item.page_number}</div>
               <p className="whitespace-pre-wrap break-words text-xs leading-5 text-neutral-700 dark:text-neutral-300">{item.evidence_text}</p>
