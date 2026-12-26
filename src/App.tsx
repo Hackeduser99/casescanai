@@ -1,5 +1,6 @@
 import { Route, Routes, Navigate } from 'react-router-dom';
 import { AppLayout } from './components/layout/AppLayout';
+import AuthGate from './components/auth/AuthGate';
 import Overview from './pages/Overview';
 import MyCases from './pages/MyCases';
 import HearingCalendar from './pages/HearingCalendar';
@@ -13,7 +14,8 @@ import SettingsPage from './pages/SettingsPage';
 function App() {
   return (
     <Routes>
-      <Route element={<AppLayout />}>
+      <Route element={<AuthGate />}>
+        <Route element={<AppLayout />}>
         <Route path="/" element={<Overview />} />
         <Route path="/cases" element={<MyCases />} />
         <Route path="/calendar" element={<HearingCalendar />} />
@@ -24,6 +26,7 @@ function App() {
         <Route path="/abbreviations" element={<Abbreviations />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
+        </Route>
       </Route>
     </Routes>
   );
