@@ -310,7 +310,7 @@ export default function PdfArchive() {
         throw new Error(detail);
       }
       if (data?.error) throw new Error(data.error);
-      setMessageForDocument(document.id, 'AI scan complete: ' + data.pagesProcessed + ' page(s) processed and ' + data.candidatesCreated + ' candidate(s) sent to Verification Queue. ' + (data.note ?? ''));
+      setMessageForDocument(document.id, 'AI scan complete: ' + data.pagesProcessed + ' page(s) processed; Gemini identified ' + (data.modelCaseRows ?? 0) + ' case row(s), and ' + data.candidatesCreated + ' candidate(s) sent to Verification Queue. ' + (data.note ?? ''));
       const { data: pages, error: pagesError } = await supabase.from('cause_list_pages')
         .select('id, page_number, extracted_text, character_count, extraction_method, extraction_status')
         .eq('document_id', document.id).order('page_number');
