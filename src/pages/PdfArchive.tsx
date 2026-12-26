@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Search, FileArchive, FileText, Download, Trash2, RefreshCw, ScanText, ChevronDown, ChevronUp, AlertTriangle } from 'lucide-react';
+import { Search, FileArchive, FileText, Download, Trash2, RefreshCw, ScanText, Sparkles, ChevronDown, ChevronUp, AlertTriangle } from 'lucide-react';
 import * as pdfjsLib from 'pdfjs-dist';
 import { createWorker } from 'tesseract.js';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
@@ -282,6 +282,46 @@ export default function PdfArchive() {
     setDocumentMessages((current) => ({ ...current, [id]: message }));
   }
 
+  async function aiScanDocument(document: CauseListDocument) {
+    if (!supabase) return;
+    setBusyId(document.id);
+    setError('');
+    setExpandedId(document.id);
+    setPageRows([]);
+    setMessageForDocument(document.id, 'Gemini is reading the PDF layout and checking advocate-linked case rows. This may take a little while.');
+    try {
+      const { data, error: scanError } = await supabase.functions.invoke('ai-scan-cause-list', {
+        body: { documentId: document.id },
+      });
+      if (scanError) {
+        let detail = scanError.message || 'AI scan failed.';
+        try {
+          const response = (scanError as unknown as { context?: Response }).context;
+          if (response) {
+            const payload = await response.clone().json();
+            if (payload?.error) detail = payload.error;
+          }
+        } catch { /* keep the original function error */ }
+        throw new Error(detail);
+      }
+      if (data?.error) throw new Error(data.error);
+      setMessageForDocument(document.id, 'AI scan complete: ' + data.pagesProcessed + ' page(s) processed and ' + data.candidatesCreated + ' candidate(s) sent to Verification Queue. ' + (data.note ?? ''));
+      const { data: pages, error: pagesError } = await supabase.from('cause_list_pages')
+        .select('id, page_number, extracted_text, character_count, extraction_method, extraction_status')
+        .eq('document_id', document.id).order('page_number');
+      if (pagesError) throw pagesError;
+      setPageRows((pages ?? []) as ExtractedPage[]);
+      await loadDocuments();
+    } catch (caught) {
+      const messageText = caught instanceof Error ? caught.message : 'AI scan failed.';
+      setError(messageText);
+      setMessageForDocument(document.id, 'AI scan did not finish. You can retry or use Extract + match.');
+      await loadDocuments();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function togglePages(document: CauseListDocument) {
     if (expandedId === document.id) {
       setExpandedId(null);
@@ -357,7 +397,8 @@ export default function PdfArchive() {
                 </div>
                 <div className="flex flex-wrap items-center gap-2 sm:justify-end">
                   <Badge className={STATUS_STYLES[document.status]}>{STATUS_LABELS[document.status]}</Badge>
-                  <button className="btn-secondary px-2.5 py-1.5" onClick={() => void extractDocument(document)} disabled={busyId === document.id} title="Extract text, OCR image pages and find advocate matches"><ScanText className="h-4 w-4" />{busyId === document.id ? 'Processing…' : 'Extract + match'}</button>
+                  <button className="btn-primary px-2.5 py-1.5" onClick={() => void aiScanDocument(document)} disabled={busyId === document.id} title="Use Gemini to read the PDF layout and find advocate-linked case rows"><Sparkles className="h-4 w-4" />{busyId === document.id ? 'Processing…' : 'AI Scan PDF'}</button>
+                  <button className="btn-secondary px-2.5 py-1.5" onClick={() => void extractDocument(document)} disabled={busyId === document.id} title="Fallback: extract selectable text and English OCR"><ScanText className="h-4 w-4" />Extract + match</button>
                   <button className="btn-secondary px-2.5 py-1.5" onClick={() => void togglePages(document)} title="View extracted page text">{expandedId === document.id ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}Pages</button>
                   <button className="btn-secondary px-2.5 py-1.5" onClick={() => void downloadDocument(document)} disabled={busyId === document.id} title="Create a short-lived private download link" aria-label="Download PDF"><Download className="h-4 w-4" /></button>
                   <button className="btn-secondary px-2.5 py-1.5 hover:text-red-600" onClick={() => void deleteDocument(document)} disabled={busyId === document.id} title="Delete PDF" aria-label="Delete PDF"><Trash2 className="h-4 w-4" /></button>
@@ -389,7 +430,7 @@ export default function PdfArchive() {
           ))}
         </div>
       )}
-      <p className="text-xs text-neutral-500 dark:text-neutral-400">Text extraction and English OCR run in your browser. Exact advocate-abbreviation hits create evidence-linked review candidates. OCR is English-only; candidates are not confirmed cases until reviewed.</p>
+      <p className="text-xs text-neutral-500 dark:text-neutral-400">AI Scan PDF uses Gemini to interpret the PDF visually and create evidence-linked candidates. Extract + match remains available as a local fallback. AI results are suggestions only; candidates are not confirmed cases until reviewed.</p>
     </div>
   );
 }
