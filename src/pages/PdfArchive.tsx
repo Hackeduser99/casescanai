@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Search, FileArchive, FileText, Download, Trash2, RefreshCw, ScanText, Sparkles, ChevronDown, ChevronUp, AlertTriangle } from 'lucide-react';
+import { Search, FileArchive, FileText, Download, Trash2, RefreshCw, Sparkles, ChevronDown, ChevronUp, AlertTriangle } from 'lucide-react';
 import * as pdfjsLib from 'pdfjs-dist';
-import { createWorker } from 'tesseract.js';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { PageHeader, EmptyState, Badge } from '../components/ui/Primitives';
 import { supabase } from '../lib/supabase';
@@ -107,176 +106,6 @@ export default function PdfArchive() {
     setBusyId(null);
   }
 
-  async function extractDocument(document: CauseListDocument) {
-    if (!supabase) return;
-    setBusyId(document.id);
-    setError('');
-    setExpandedId(document.id);
-    setPageRows([]);
-    try {
-      const { data: userResult, error: userError } = await supabase.auth.getUser();
-      if (userError || !userResult.user) throw new Error('Your login session could not be verified. Sign in again.');
-
-      await supabase.from('cause_list_documents').update({
-        status: 'processing',
-        extraction_status: 'processing',
-        extraction_error: null,
-        pages_processed: 0,
-        pages_needing_ocr: 0,
-      }).eq('id', document.id);
-
-      const { data: blob, error: downloadError } = await supabase.storage.from('cause-lists').download(document.storage_path);
-      if (downloadError || !blob) throw new Error(downloadError?.message ?? 'Could not download the private PDF.');
-
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      const pdf = await pdfjsLib.getDocument({ data: bytes }).promise;
-      const totalPages = pdf.numPages;
-      let abbreviation = document.advocate_abbreviation ?? '';
-      let abbreviationFullName = '';
-      if (document.advocate_abbreviation_id) {
-        const { data: advocateRow } = await supabase.from('advocate_abbreviations').select('abbreviation, full_name').eq('id', document.advocate_abbreviation_id).maybeSingle();
-        if (advocateRow) { abbreviation = advocateRow.abbreviation; abbreviationFullName = advocateRow.full_name; }
-      }
-      if (!abbreviation.trim()) throw new Error('No saved advocate abbreviation is linked to this PDF.');
-      if (!Number.isInteger(totalPages) || totalPages < 1) throw new Error('The PDF has no readable pages.');
-
-      const { error: countError } = await supabase.from('cause_list_documents').update({ page_count: totalPages }).eq('id', document.id);
-      if (countError) throw countError;
-
-      const extracted: ExtractedPage[] = [];
-      let failedPages = 0;
-      let ocrPages = 0;
-      let ocrCompleted = 0;
-      let candidateCount = 0;
-      let ocrWorker: Awaited<ReturnType<typeof createWorker>> | null = null;
-      await supabase.from('cause_list_case_candidates').delete().eq('document_id', document.id);
-
-      for (let pageNumber = 1; pageNumber <= totalPages; pageNumber += 1) {
-        let pageRecord: Omit<ExtractedPage, 'id'>;
-        try {
-          const page = await pdf.getPage(pageNumber);
-          const textContent = await page.getTextContent();
-          // Keep PDF coordinates and reconstruct visual lines instead of
-          // flattening every column into one long string.
-          const positionedItems = textContent.items
-            .filter((item): item is import('pdfjs-dist/types/src/display/api').TextItem => 'str' in item && Boolean(item.str.trim()))
-            .map((item) => ({ text: item.str.trim(), x: item.transform[4], y: item.transform[5] }))
-            .sort((a, b) => Math.abs(b.y - a.y) > 2.5 ? b.y - a.y : a.x - b.x);
-          const lines: Array<{ y: number; items: typeof positionedItems }> = [];
-          for (const item of positionedItems) {
-            let line = lines.find((entry) => Math.abs(entry.y - item.y) <= 2.5);
-            if (!line) { line = { y: item.y, items: [] }; lines.push(line); }
-            line.items.push(item);
-          }
-          const layoutLines = lines
-            .map((line) => line.items.sort((a, b) => a.x - b.x).map((item) => item.text).join('  '))
-            .filter(Boolean);
-          const text = layoutLines.join('\n').replace(/[ \t]+/g, ' ').trim();
-          if (text.length === 0) {
-            ocrPages += 1;
-            if (!ocrWorker) ocrWorker = await createWorker('eng');
-            const viewport = page.getViewport({ scale: 2 });
-            const canvas = window.document.createElement('canvas');
-            canvas.width = Math.ceil(viewport.width); canvas.height = Math.ceil(viewport.height);
-            const context = canvas.getContext('2d');
-            if (!context) throw new Error('Could not prepare page for OCR.');
-            await page.render({ canvasContext: context, viewport }).promise;
-            const result = await ocrWorker.recognize(canvas);
-            const ocrText = (result.data.text ?? '').trim();
-            canvas.width = 0; canvas.height = 0;
-            if (ocrText.length > 0) {
-              ocrCompleted += 1; ocrPages -= 1;
-              pageRecord = { page_number: pageNumber, extracted_text: ocrText, character_count: ocrText.length, extraction_method: 'ocr', extraction_status: 'text_extracted' };
-            } else {
-              pageRecord = { page_number: pageNumber, extracted_text: '', character_count: 0, extraction_method: 'none', extraction_status: 'needs_ocr' };
-            }
-          } else {
-            pageRecord = { page_number: pageNumber, extracted_text: text, character_count: text.length, extraction_method: 'pdfjs_text_layer', extraction_status: 'text_extracted' };
-          }
-        } catch (pageError) {
-          failedPages += 1;
-          pageRecord = {
-            page_number: pageNumber,
-            extracted_text: '',
-            character_count: 0,
-            extraction_method: 'none',
-            extraction_status: 'failed',
-          };
-        }
-
-        const { data: savedPage, error: saveError } = await supabase
-          .from('cause_list_pages')
-          .upsert({
-            ...pageRecord,
-            document_id: document.id,
-            user_id: userResult.user.id,
-          }, { onConflict: 'document_id,page_number' })
-          .select('id, page_number, extracted_text, character_count, extraction_method, extraction_status')
-          .single();
-
-        if (saveError || !savedPage) throw new Error('Could not save page ' + pageNumber + ': ' + (saveError?.message ?? 'unknown database error'));
-        extracted.push(savedPage as ExtractedPage);
-        if (pageRecord.extraction_status === 'text_extracted' && pageRecord.extracted_text) {
-          const regexSpecial = new Set(['.', '*', '+', '?', '^', '$', '{', '}', '(', ')', '|', '[', ']', String.fromCharCode(92)]);
-          const safeAbbr = abbreviation.trim().split('').map((ch) => regexSpecial.has(ch) ? String.fromCharCode(92) + ch : ch).join('');
-          const pattern = new RegExp('(^|[^A-Za-z0-9])' + safeAbbr + '(?=$|[^A-Za-z0-9])', 'i');
-          const casePattern = /\b(?:WP|W\.?P\.?|PIL|CRA|CR|FA|SA|AO|RCS|SCS|LPA|COMAP|MCA|REV|ARB|IA|CA|CP|APL|APPL)[\s()./-]*[A-Z]{0,5}[\s/-]*\d{1,6}\s*(?:OF|\/)\s*\d{2,4}\b/gi;
-          // One candidate per reconstructed visual line keeps the advocate hit tied to its row.
-          const candidateLines = pageRecord.extracted_text.split(/\r?\n/).map((line) => line.trim()).filter((line) => pattern.test(line));
-          for (const line of candidateLines) {
-            const caseNumber = line.match(casePattern)?.[0] ?? null;
-            const fullNameSeen = abbreviationFullName.length > 3 && line.toLowerCase().includes(abbreviationFullName.toLowerCase());
-            const confidence = fullNameSeen && caseNumber ? 0.82 : caseNumber ? 0.68 : 0.45;
-            const { error: candidateError } = await supabase.from('cause_list_case_candidates').insert({
-              document_id: document.id, page_id: savedPage.id, user_id: userResult.user.id,
-              advocate_abbreviation_id: document.advocate_abbreviation_id, advocate_abbreviation: abbreviation,
-              case_number: caseNumber, advocate_text: abbreviationFullName || abbreviation,
-              evidence_text: line, page_number: pageNumber, confidence,
-              match_reason: 'Advocate abbreviation found on the same extracted visual line. Check the original PDF row and correct case details before approval.',
-            });
-            if (candidateError) throw new Error('Could not save page ' + pageNumber + ' match: ' + candidateError.message);
-            candidateCount += 1;
-          }
-        }
-
-        const { error: progressError } = await supabase.from('cause_list_documents').update({
-          pages_processed: pageNumber,
-          pages_needing_ocr: ocrPages,
-        }).eq('id', document.id);
-        if (progressError) throw new Error(`Page ${pageNumber} was extracted but progress could not be saved: ${progressError.message}`);
-      }
-
-      if (ocrWorker) await ocrWorker.terminate();
-      await pdf.destroy();
-      const incomplete = ocrPages > 0 || failedPages > 0;
-      const extractionStatus = failedPages > 0 ? 'partial' : (ocrPages > 0 ? 'partial' : 'completed');
-      const finalStatus = incomplete ? 'needs_review' : 'needs_review';
-      const { error: finishError } = await supabase.from('cause_list_documents').update({
-        status: finalStatus,
-        extraction_status: extractionStatus,
-        pages_processed: extracted.length,
-        pages_needing_ocr: ocrPages,
-        extraction_error: failedPages ? `${failedPages} page(s) could not be read; check the page list.` : null,
-      }).eq('id', document.id);
-      if (finishError) throw finishError;
-
-      setPageRows(extracted);
-      setMessageForDocument(document.id, 'All ' + totalPages + ' pages accounted for. OCR completed on ' + ocrCompleted + ' page(s); ' + ocrPages + ' still need OCR; ' + failedPages + ' failed. Found ' + candidateCount + ' advocate match candidate(s) for review.');
-      await loadDocuments();
-    } catch (caught) {
-      const messageText = caught instanceof Error ? caught.message : 'PDF extraction failed.';
-      setError(messageText);
-      await supabase.from('cause_list_documents').update({
-        status: 'failed',
-        extraction_status: 'failed',
-        extraction_error: messageText,
-      }).eq('id', document.id);
-      await loadDocuments();
-    } finally {
-      setBusyId(null);
-    }
-  }
-
   const [documentMessages, setDocumentMessages] = useState<Record<string, string>>({});
   function setMessageForDocument(id: string, message: string) {
     setDocumentMessages((current) => ({ ...current, [id]: message }));
@@ -320,7 +149,7 @@ export default function PdfArchive() {
     } catch (caught) {
       const messageText = caught instanceof Error ? caught.message : 'AI scan failed.';
       setError(messageText);
-      setMessageForDocument(document.id, 'AI scan did not finish. You can retry or use Extract + match.');
+      setMessageForDocument(document.id, 'AI scan did not finish. You can retry the Gemini scan.');
       await loadDocuments();
     } finally {
       setBusyId(null);
@@ -403,8 +232,7 @@ export default function PdfArchive() {
                 <div className="flex flex-wrap items-center gap-2 sm:justify-end">
                   <Badge className={STATUS_STYLES[document.status]}>{STATUS_LABELS[document.status]}</Badge>
                   <button className="btn-primary px-2.5 py-1.5" onClick={() => void aiScanDocument(document)} disabled={busyId === document.id} title="Use Gemini to read the PDF layout and find advocate-linked case rows"><Sparkles className="h-4 w-4" />{busyId === document.id ? 'Processing…' : 'AI Scan PDF'}</button>
-                  <button className="btn-secondary px-2.5 py-1.5" onClick={() => void extractDocument(document)} disabled={busyId === document.id} title="Fallback: extract selectable text and English OCR"><ScanText className="h-4 w-4" />Extract + match</button>
-                  <button className="btn-secondary px-2.5 py-1.5" onClick={() => void togglePages(document)} title="View extracted page text">{expandedId === document.id ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}Pages</button>
+                          <button className="btn-secondary px-2.5 py-1.5" onClick={() => void togglePages(document)} title="View extracted page text">{expandedId === document.id ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}Pages</button>
                   <button className="btn-secondary px-2.5 py-1.5" onClick={() => void downloadDocument(document)} disabled={busyId === document.id} title="Create a short-lived private download link" aria-label="Download PDF"><Download className="h-4 w-4" /></button>
                   <button className="btn-secondary px-2.5 py-1.5 hover:text-red-600" onClick={() => void deleteDocument(document)} disabled={busyId === document.id} title="Delete PDF" aria-label="Delete PDF"><Trash2 className="h-4 w-4" /></button>
                 </div>
@@ -435,7 +263,7 @@ export default function PdfArchive() {
           ))}
         </div>
       )}
-      <p className="text-xs text-neutral-500 dark:text-neutral-400">AI Scan PDF uses Gemini to interpret the PDF visually and create evidence-linked candidates. Extract + match remains available as a local fallback. AI results are suggestions only; candidates are not confirmed cases until reviewed.</p>
+      <p className="text-xs text-neutral-500 dark:text-neutral-400">Gemini is the only extraction engine. It interprets each PDF page, extracts structured case attributes and source evidence, and sends suggestions to Verification Queue. Nothing is added to My Cases until you approve it.</p>
     </div>
   );
 }
