@@ -73,7 +73,7 @@ export default function MyCases() {
     if (date) {
       const { data: existing, error: readError } = await supabase.from('hearings').select('id').eq('case_id', item.id).eq('is_current', true).maybeSingle();
       if (readError) { setError(readError.message); return; }
-      const hearingPayload = { user_id: (await supabase.auth.getUser()).data.user?.id, case_id: item.id, hearing_date: date, source_type: sourceType, verification_status: 'source_backed', source_document_id: item.source_document_id, source_page: pageNumber, source_checked_at: now, is_current: true };
+      const hearingPayload = { user_id: (await supabase.auth.getUser()).data.user?.id, case_id: item.id, hearing_date: date, source_type: sourceType, verification_status: 'source_backed', source_document_id: item.source_document_id, source_page: pageNumber, source_checked_at: now, updated_at: now, is_current: true };
       const result = existing
         ? await supabase.from('hearings').update(hearingPayload).eq('id', existing.id).select('id').single()
         : await supabase.from('hearings').insert(hearingPayload).select('id').single();
