@@ -52,7 +52,7 @@ export default function MyCases() {
     setLoading(true);
     const { data: syncData, error: syncError } = await supabase.functions.invoke('sync-aurangabad-cause-lists', { body: {} });
     if (syncError) setSyncNotice('Court-list sync unavailable right now. Your saved dates are unchanged.');
-    else setSyncNotice(syncData?.updated ? `Court cause-list sync: ${syncData.updated} hearing date(s) updated.` : `Court cause-list sync checked ${syncData?.documentsScanned ?? 0} official PDF(s); no new matching dates found.`);
+    else setSyncNotice(syncData?.updated ? `Court cause-list sync: ${syncData.updated} hearing date(s) updated from ${syncData.documentsScanned ?? 0} scanned PDF(s).` : `Court-list sync ran: found ${syncData?.documentsFound ?? 0} PDF link(s), scanned ${syncData?.documentsScanned ?? 0}; no new matching dates were saved.`);
     const { data, error: loadError } = await supabase.from('cases')
       .select('id, case_number, petitioner, respondent, advocate_abbreviation, case_status, last_seen_at, next_hearing_date, source_document_id, source_page_number, hearing_date_source_page, hearing_date_source_type, hearing_date_source_url, hearing_date_source_list_type, hearing_date_source_checked_at')
       .order('last_seen_at', { ascending: false });
@@ -167,7 +167,7 @@ export default function MyCases() {
             <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">{item.petitioner || 'Unknown petitioner'} <span className="text-neutral-400">v.</span> {item.respondent || 'Unknown respondent'}</p>
             <p className="mt-2 text-xs text-neutral-500">Advocate {item.advocate_abbreviation} · Last seen {new Date(item.last_seen_at).toLocaleDateString()}</p>
             <div className="mt-3 flex flex-wrap items-end gap-2 rounded-lg bg-neutral-50 p-3 dark:bg-neutral-900">
-              <label className="text-xs font-medium">Next hearing date (from official cause list)
+              <label className="text-xs font-medium">Next hearing date
                 <input type="date" className="input mt-1" value={item.next_hearing_date ?? ''} onChange={(e) => setCases((rows) => rows.map((row) => row.id === item.id ? { ...row, next_hearing_date: e.target.value || null } : row))} onBlur={(e) => void saveNextHearing(item, e.target.value, String(item.hearing_date_source_page ?? item.source_page_number ?? ''))} />
               </label>
               <span className="text-xs text-neutral-500">{item.hearing_date_source_type === 'official_cause_list' ? `Official cause list · ${item.hearing_date_source_list_type ?? 'Published list'}` : item.hearing_date_source_type === 'uploaded_pdf' ? `Uploaded PDF · page ${item.hearing_date_source_page ?? item.source_page_number ?? 'not recorded'}` : 'Source not recorded'}</span>{item.hearing_date_source_url && <a className="text-xs text-blue-600 underline" href={item.hearing_date_source_url} target="_blank" rel="noreferrer">View official source</a>}
