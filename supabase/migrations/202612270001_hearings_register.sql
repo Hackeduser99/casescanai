@@ -21,6 +21,7 @@ create unique index if not exists hearings_one_current_per_case on public.hearin
 create index if not exists hearings_user_date_idx on public.hearings(user_id, hearing_date) where is_current;
 create index if not exists hearings_refresh_idx on public.hearings(user_id, source_checked_at) where is_current;
 alter table public.hearings enable row level security;
+grant select, insert, update, delete on public.hearings to authenticated;
 drop policy if exists "Users can view own hearings" on public.hearings;
 create policy "Users can view own hearings" on public.hearings for select to authenticated using ((select auth.uid()) = user_id);
 drop policy if exists "Users can insert own hearings" on public.hearings;
@@ -46,6 +47,7 @@ create table if not exists public.hearing_events (
 );
 create index if not exists hearing_events_case_created_idx on public.hearing_events(case_id, created_at desc);
 alter table public.hearing_events enable row level security;
+grant select, insert on public.hearing_events to authenticated;
 drop policy if exists "Users can view own hearing events" on public.hearing_events;
 create policy "Users can view own hearing events" on public.hearing_events for select to authenticated using ((select auth.uid()) = user_id);
 drop policy if exists "Users can insert own hearing events" on public.hearing_events;
