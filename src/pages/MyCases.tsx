@@ -6,7 +6,7 @@ import { supabase } from '../lib/supabase';
 interface CaseRow {
   id: string; case_number: string; petitioner: string | null; respondent: string | null;
   advocate_abbreviation: string; case_status: 'unverified' | 'pending' | 'disposed' | 'unknown';
-  last_seen_at: string; next_hearing_date: string | null; source_document_id: string | null; source_page_number: number | null; hearing_date_source_page: number | null;
+  last_seen_at: string; next_hearing_date: string | null; source_document_id: string | null; source_page_number: number | null; hearing_date_source_page: number | null; hearing_date_source_type: string | null; hearing_date_source_url: string | null; hearing_date_source_list_type: string | null; hearing_date_source_checked_at: string | null;
 }
 interface ArchiveHit {
   title: string; case_id: string; cnr: string; court: string; decision_date: string;
@@ -38,6 +38,7 @@ export default function MyCases() {
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<string>(STATUS_OPTIONS[0]);
   const [loading, setLoading] = useState(true);
+  const [syncNotice, setSyncNotice] = useState('');
   const [error, setError] = useState('');
   const [archiveYears, setArchiveYears] = useState<Record<string, string>>({});
   const [archiveBusy, setArchiveBusy] = useState<string | null>(null);
@@ -49,8 +50,11 @@ export default function MyCases() {
   const loadCases = useCallback(async () => {
     if (!supabase) { setError('Database connection is not configured.'); setLoading(false); return; }
     setLoading(true);
+    const { data: syncData, error: syncError } = await supabase.functions.invoke('sync-aurangabad-cause-lists', { body: {} });
+    if (syncError) setSyncNotice('Court-list sync unavailable right now. Your saved dates are unchanged.');
+    else setSyncNotice(syncData?.updated ? `Court cause-list sync: ${syncData.updated} hearing date(s) updated.` : `Court cause-list sync checked ${syncData?.documentsScanned ?? 0} official PDF(s); no new matching dates found.`);
     const { data, error: loadError } = await supabase.from('cases')
-      .select('id, case_number, petitioner, respondent, advocate_abbreviation, case_status, last_seen_at, next_hearing_date, source_document_id, source_page_number, hearing_date_source_page')
+      .select('id, case_number, petitioner, respondent, advocate_abbreviation, case_status, last_seen_at, next_hearing_date, source_document_id, source_page_number, hearing_date_source_page, hearing_date_source_type, hearing_date_source_url, hearing_date_source_list_type, hearing_date_source_checked_at')
       .order('last_seen_at', { ascending: false });
     if (loadError) setError(loadError.message);
     else { setCases((data ?? []) as CaseRow[]); setError(''); }
@@ -67,7 +71,7 @@ export default function MyCases() {
     if (!supabase) return;
     const pageNumber = Number(page);
     if (date && (!item.source_document_id || !Number.isInteger(pageNumber) || pageNumber < 1)) { setError('A valid source PDF page is required to save a hearing date.'); return; }
-    const { error: updateError } = await supabase.from('cases').update({ next_hearing_date: date || null, hearing_date_source_document_id: date ? item.source_document_id : null, hearing_date_source_page: date ? pageNumber : null, hearing_date_verified_at: date ? new Date().toISOString() : null }).eq('id', item.id);
+    const { error: updateError } = await supabase.from('cases').update({ next_hearing_date: date || null, hearing_date_source_document_id: date ? item.source_document_id : null, hearing_date_source_page: date ? pageNumber : null, hearing_date_verified_at: date ? new Date().toISOString() : null, hearing_date_source_type: date ? 'uploaded_pdf' : null, hearing_date_source_url: null, hearing_date_source_list_type: null, hearing_date_source_checked_at: null }).eq('id', item.id);
     if (updateError) { setError(updateError.message); return; }
     setCases((rows) => rows.map((row) => row.id === item.id ? { ...row, next_hearing_date: date || null, hearing_date_source_page: date ? pageNumber : null } : row));
     setError('');
@@ -147,6 +151,7 @@ export default function MyCases() {
   return <div className="space-y-6">
     <PageHeader title="My Cases" description="Your verified case register, with source appearance dates and court-archive research."
       actions={<button className="btn-secondary" onClick={() => void loadCases()} disabled={loading}><RefreshCw className="h-4 w-4" /> Refresh</button>} />
+    {syncNotice && <p className="text-xs text-neutral-500">{syncNotice}</p>}
     {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300">{error}</p>}
     <div className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center">
       <div className="relative flex-1"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
@@ -165,7 +170,7 @@ export default function MyCases() {
               <label className="text-xs font-medium">Next hearing date (from official cause list)
                 <input type="date" className="input mt-1" value={item.next_hearing_date ?? ''} onChange={(e) => setCases((rows) => rows.map((row) => row.id === item.id ? { ...row, next_hearing_date: e.target.value || null } : row))} onBlur={(e) => void saveNextHearing(item, e.target.value, String(item.hearing_date_source_page ?? item.source_page_number ?? ''))} />
               </label>
-              <span className="text-xs text-neutral-500">Source PDF page: {item.hearing_date_source_page ?? item.source_page_number ?? 'not recorded'}</span>
+              <span className="text-xs text-neutral-500">{item.hearing_date_source_type === 'official_cause_list' ? `Official cause list · ${item.hearing_date_source_list_type ?? 'Published list'}` : item.hearing_date_source_type === 'uploaded_pdf' ? `Uploaded PDF · page ${item.hearing_date_source_page ?? item.source_page_number ?? 'not recorded'}` : 'Source not recorded'}</span>{item.hearing_date_source_url && <a className="text-xs text-blue-600 underline" href={item.hearing_date_source_url} target="_blank" rel="noreferrer">View official source</a>}
             </div>
           </div>
           <Badge className={STATUS_STYLES[item.case_status]}>{item.case_status}</Badge>
