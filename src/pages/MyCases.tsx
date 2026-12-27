@@ -38,7 +38,6 @@ export default function MyCases() {
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<string>(STATUS_OPTIONS[0]);
   const [loading, setLoading] = useState(true);
-  const [syncNotice, setSyncNotice] = useState('');
   const [error, setError] = useState('');
   const [archiveYears, setArchiveYears] = useState<Record<string, string>>({});
   const [archiveBusy, setArchiveBusy] = useState<string | null>(null);
@@ -50,9 +49,6 @@ export default function MyCases() {
   const loadCases = useCallback(async () => {
     if (!supabase) { setError('Database connection is not configured.'); setLoading(false); return; }
     setLoading(true);
-    const { data: syncData, error: syncError } = await supabase.functions.invoke('sync-aurangabad-cause-lists', { body: {} });
-    if (syncError) setSyncNotice('Court-list sync unavailable right now. Your saved dates are unchanged.');
-    else setSyncNotice(syncData?.updated ? `Court cause-list sync: ${syncData.updated} hearing date(s) updated from ${syncData.documentsScanned ?? 0} scanned PDF(s).` : `Court-list sync ran: found ${syncData?.documentsFound ?? 0} PDF link(s), scanned ${syncData?.documentsScanned ?? 0}; no new matching dates were saved.`);
     const { data, error: loadError } = await supabase.from('cases')
       .select('id, case_number, petitioner, respondent, advocate_abbreviation, case_status, last_seen_at, next_hearing_date, source_document_id, source_page_number, hearing_date_source_page, hearing_date_source_type, hearing_date_source_url, hearing_date_source_list_type, hearing_date_source_checked_at')
       .order('last_seen_at', { ascending: false });
@@ -71,7 +67,29 @@ export default function MyCases() {
     if (!supabase) return;
     const pageNumber = Number(page);
     if (date && (!item.source_document_id || !Number.isInteger(pageNumber) || pageNumber < 1)) { setError('A valid source PDF page is required to save a hearing date.'); return; }
-    const { error: updateError } = await supabase.from('cases').update({ next_hearing_date: date || null, hearing_date_source_document_id: date ? item.source_document_id : null, hearing_date_source_page: date ? pageNumber : null, hearing_date_verified_at: date ? new Date().toISOString() : null, hearing_date_source_type: date ? 'uploaded_pdf' : null, hearing_date_source_url: null, hearing_date_source_list_type: null, hearing_date_source_checked_at: null }).eq('id', item.id);
+    const previousDate = item.next_hearing_date;
+    const sourceType = date ? 'uploaded_pdf' : null;
+    const now = new Date().toISOString();
+    if (date) {
+      const { data: existing, error: readError } = await supabase.from('hearings').select('id').eq('case_id', item.id).eq('is_current', true).maybeSingle();
+      if (readError) { setError(readError.message); return; }
+      const hearingPayload = { user_id: (await supabase.auth.getUser()).data.user?.id, case_id: item.id, hearing_date: date, source_type: sourceType, verification_status: 'source_backed', source_document_id: item.source_document_id, source_page: pageNumber, source_checked_at: now, is_current: true };
+      const result = existing
+        ? await supabase.from('hearings').update(hearingPayload).eq('id', existing.id).select('id').single()
+        : await supabase.from('hearings').insert(hearingPayload).select('id').single();
+      if (result.error || !result.data) { setError(result.error?.message ?? 'Could not save hearing record.'); return; }
+      const { error: eventError } = await supabase.from('hearing_events').insert({ user_id: hearingPayload.user_id, case_id: item.id, hearing_id: result.data.id, event_type: previousDate && previousDate !== date ? 'date_changed' : 'created', previous_date: previousDate, new_date: date, source_type: sourceType, verification_status: 'source_backed', details: { source: 'My Cases date editor' } });
+      if (eventError) { setError(eventError.message); return; }
+    } else {
+      const { error: supersedeError } = await supabase.from('hearings').update({ is_current: false, verification_status: 'superseded', updated_at: now }).eq('case_id', item.id).eq('is_current', true);
+      if (supersedeError) { setError(supersedeError.message); return; }
+      if (previousDate) {
+        const { data: userData } = await supabase.auth.getUser();
+        const { error: eventError } = await supabase.from('hearing_events').insert({ user_id: userData.user?.id, case_id: item.id, event_type: 'superseded', previous_date: previousDate, details: { source: 'My Cases date editor' } });
+        if (eventError) { setError(eventError.message); return; }
+      }
+    }
+    const { error: updateError } = await supabase.from('cases').update({ next_hearing_date: date || null, hearing_date_source_document_id: date ? item.source_document_id : null, hearing_date_source_page: date ? pageNumber : null, hearing_date_verified_at: date ? null : null, hearing_date_source_type: sourceType, hearing_date_source_url: null, hearing_date_source_list_type: null, hearing_date_source_checked_at: date ? now : null }).eq('id', item.id);
     if (updateError) { setError(updateError.message); return; }
     setCases((rows) => rows.map((row) => row.id === item.id ? { ...row, next_hearing_date: date || null, hearing_date_source_page: date ? pageNumber : null } : row));
     setError('');
@@ -151,7 +169,6 @@ export default function MyCases() {
   return <div className="space-y-6">
     <PageHeader title="My Cases" description="Your verified case register, with source appearance dates and court-archive research."
       actions={<button className="btn-secondary" onClick={() => void loadCases()} disabled={loading}><RefreshCw className="h-4 w-4" /> Refresh</button>} />
-    {syncNotice && <p className="text-xs text-neutral-500">{syncNotice}</p>}
     {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300">{error}</p>}
     <div className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center">
       <div className="relative flex-1"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
