@@ -19,3 +19,18 @@ jobs:
           python-version: "3.12"
       - name: Run cause-list parser and matching tests
         run: python -m unittest tests.test_cause_list_parser tests.test_cause_list_matching tests.test_cause_list_sync
+
+  frontend-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Type-check React application
+        run: npm run typecheck
+      - name: Build frontend
+        run: npm run build
