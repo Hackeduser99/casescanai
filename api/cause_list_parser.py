@@ -12,13 +12,11 @@ from datetime import date, datetime
 from typing import Iterable
 
 
-# Allow whitespace/newlines between components because PDF text extraction
-# frequently splits a case number across table cells/lines.
 _CASE_ID = re.compile(
     r"(?<![A-Z0-9])"
     r"(?P<case_type>[A-Z][A-Z0-9().-]{0,19})"
     r"\s*/\s*(?P<number>\d{1,7})\s*/\s*(?P<year>20\d{2})"
-    r"(?P<filing>\s*/?\s*\(\s*Filing\s+No\.?\s*\))?"
+    r"(?P<filing>\s*/?\s*\(\s*F\s*iling\s+No\.?\s*\))?"
     r"(?!\d)",
     re.IGNORECASE,
 )
