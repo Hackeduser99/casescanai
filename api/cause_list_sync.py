@@ -324,8 +324,8 @@ def sync_user_cases(access_token: str, user_id: str, candidates: list[dict], che
             else:
                 hearing_result = supabase_rest(access_token, "hearings", method="POST", payload=hearing_payload)
                 hearing_id = (hearing_result[0]["id"] if hearing_result else None)
-            if current and not hearing_result:
-                raise RuntimeError("Hearing register did not confirm the update.")
+            if not hearing_result or not hearing_id:
+                raise RuntimeError("Hearing register did not return a saved hearing record.")
 
             case_update = supabase_rest(
                 access_token,
