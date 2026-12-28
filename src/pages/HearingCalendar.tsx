@@ -66,6 +66,7 @@ export default function HearingCalendar() {
     <PageHeader title="Hearing Calendar" description="Upcoming hearings, including source-backed dates found on official court boards." actions={<div className="flex flex-wrap gap-2"><button className="btn-secondary" onClick={()=>void load()} disabled={loading}><RefreshCw className="h-4 w-4"/> Refresh calendar</button><button className="btn-primary" onClick={()=>void runOfficialListSync(true)} disabled={officialSyncing}><RefreshCw className={`h-4 w-4 ${officialSyncing?'animate-spin':''}`}/>{officialSyncing?'Checking lists…':'Sync official lists'}</button></div>}/>
     {error&&<p role="alert" className="text-sm text-red-600">{error}</p>}
     {officialSyncMessage&&<p role="status" className="rounded-lg bg-neutral-50 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">{officialSyncMessage}</p>}
+    <p className="text-xs text-neutral-500">Automatic checks run when this calendar or My Cases is opened, at most once every four hours per browser. No background check runs while the app is closed.</p>
     <div className="card">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 px-4 py-3 dark:border-neutral-800">
         <h2 className="font-semibold">{MONTHS[view.month]} {view.year}</h2>
