@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, asdict
-from datetime import date
+from datetime import date, datetime
 from typing import Iterable
 
 
@@ -21,9 +21,15 @@ _CASE_ID = re.compile(
     r"(?!\d)",
     re.IGNORECASE,
 )
-_BOARD_DATE_PATTERNS = (
-    re.compile(r"\b(?:DATE|BOARD\s+DATE|CAUSE\s+LIST\s+DATE)\s*[:.-]?\s*(\d{1,2}[/-]\d{1,2}[/-]\d{4})\b", re.I),
-    re.compile(r"\b(\d{1,2}[/-]\d{1,2}[/-]\d{4})\b"),
+_NUMERIC_BOARD_DATE = re.compile(
+    r"\b(?:DATE|BOARD\s+DATE|CAUSE\s+LIST\s+DATE)\s*[:.-]?\s*(\d{1,2}[/-]\d{1,2}[/-]\d{4})\b",
+    re.I,
+)
+_SPELLED_BOARD_DATE = re.compile(
+    r"\b(\d{1,2})(?:st|nd|rd|th)?\s+"
+    r"(January|February|March|April|May|June|July|August|September|October|November|December)"
+    r"\s+(20\d{2})\b",
+    re.I,
 )
 
 
@@ -48,24 +54,39 @@ class CaseListEntry:
 
 def _parse_date(value: str) -> date | None:
     value = value.replace("-", "/")
-    for fmt in ("%d/%m/%Y", "%d/%m/%Y"):
-        try:
-            from datetime import datetime
-            return datetime.strptime(value, fmt).date()
-        except ValueError:
-            pass
-    return None
+    try:
+        return datetime.strptime(value, "%d/%m/%Y").date()
+    except ValueError:
+        return None
 
 
 def extract_board_date(text: str) -> date:
-    """Extract a plausible board date from the document's first-page text."""
-    first_page = "\n".join(text.splitlines()[:100])
-    for pattern in _BOARD_DATE_PATTERNS:
-        for match in pattern.finditer(first_page):
-            parsed = _parse_date(match.group(1))
-            if parsed:
-                return parsed
-    raise ValueError("Could not confidently identify the cause-list date from the first page.")
+    """Extract the board date from the heading area of the first page."""
+    header = "\n".join(text.splitlines()[:25])
+
+    # Prefer an explicitly labelled numeric date.
+    for match in _NUMERIC_BOARD_DATE.finditer(header):
+        parsed = _parse_date(match.group(1))
+        if parsed:
+            return parsed
+
+    # Bombay HC headings commonly use: 'For Saturday The 12th September 2026'.
+    for match in _SPELLED_BOARD_DATE.finditer(header):
+        try:
+            return datetime.strptime(
+                f"{match.group(1)} {match.group(2)} {match.group(3)}",
+                "%d %B %Y",
+            ).date()
+        except ValueError:
+            continue
+
+    # Last resort: a numeric date in the heading only, never deep page remarks.
+    for match in re.finditer(r"\b(\d{1,2}[/-]\d{1,2}[/-]\d{4})\b", header):
+        parsed = _parse_date(match.group(1))
+        if parsed:
+            return parsed
+
+    raise ValueError("Could not confidently identify the cause-list date from the first-page heading.")
 
 
 def parse_case_entries(pages: Iterable[str], board_date: date) -> list[CaseListEntry]:
@@ -77,7 +98,6 @@ def parse_case_entries(pages: Iterable[str], board_date: date) -> list[CaseListE
                 case_type = re.sub(r"\s+", "", match.group("case_type")).upper()
                 number = str(int(match.group("number")))
                 year = int(match.group("year"))
-                # A cause list can contain older years, but reject impossible years.
                 if year < 1950 or year > board_date.year + 1:
                     continue
                 key = (case_type, number, year)
