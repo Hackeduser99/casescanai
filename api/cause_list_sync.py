@@ -168,7 +168,7 @@ def build_next_board_candidates(parsed_lists: list[dict], saved_cases: list[dict
         if normalized:
             by_identifier.setdefault(normalized, []).append(case)
 
-    candidates: dict[str, dict] = {}
+    grouped: dict[str, list[dict]] = {}
     unmatched = 0
     ambiguous = 0
     for parsed in parsed_lists:
@@ -197,15 +197,38 @@ def build_next_board_candidates(parsed_lists: list[dict], saved_cases: list[dict
                 "filename": parsed["filename"],
                 "source_url": parsed["source_url"],
                 "source_reference": parsed["filename"] + " | " + parsed["list_type"],
+                "evidence": str(entry.get("evidence", ""))[:500],
             }
-            previous = candidates.get(case["id"])
-            if previous is None or candidate["board_date"] < previous["board_date"]:
-                candidates[case["id"]] = candidate
-            elif candidate["board_date"] == previous["board_date"] and candidate["page_number"] < previous["page_number"]:
-                candidates[case["id"]] = candidate
+            grouped.setdefault(case["id"], []).append(candidate)
+
+    candidates: list[dict] = []
+    conflicts: list[dict] = []
+    for case_id, matches in grouped.items():
+        dates = sorted({item["board_date"] for item in matches})
+        if len(dates) > 1:
+            conflicts.append({
+                "case_id": case_id,
+                "case_number": matches[0]["case_number"],
+                "board_dates": dates,
+                "sources": [
+                    {"date": item["board_date"], "list_type": item["list_type"], "filename": item["filename"], "page_number": item["page_number"]}
+                    for item in matches
+                ],
+            })
+            continue
+        # Same-day duplicate appearances may share one calendar date. Prefer
+        # Daily Main as the representative source, then the lowest page.
+        matches.sort(key=lambda item: (
+            0 if str(item["list_type"]).lower().startswith("daily main") else 1,
+            item["page_number"],
+            item["filename"],
+        ))
+        candidates.append(matches[0])
 
     return {
-        "candidates": list(candidates.values()),
+        "candidates": candidates,
+        "conflicts": conflicts,
+        "conflict_count": len(conflicts),
         "unmatched_entry_count": unmatched,
         "ambiguous_entry_count": ambiguous,
     }
@@ -283,6 +306,7 @@ def sync_user_cases(access_token: str, user_id: str, candidates: list[dict], che
             "source_url": candidate["source_url"],
             "source_page": candidate["page_number"],
             "source_reference": candidate["source_reference"],
+            "notes": candidate.get("evidence", "")[:500],
             "source_checked_at": checked_at,
             "last_successful_fetch_at": checked_at,
             "is_current": True,
@@ -336,6 +360,7 @@ def sync_user_cases(access_token: str, user_id: str, candidates: list[dict], che
                     "list_type": candidate["list_type"],
                     "source_page": candidate["page_number"],
                     "source_url": candidate["source_url"],
+                    "source_evidence": candidate.get("evidence", "")[:500],
                     "matching": "exact_case_type_number_year",
                 },
             }
@@ -423,6 +448,8 @@ class handler(BaseHTTPRequestHandler):
                 "write_failures": write_result["write_failures"],
                 "unmatched_entry_count": match_result["unmatched_entry_count"],
                 "ambiguous_entry_count": match_result["ambiguous_entry_count"],
+                "conflict_count": match_result["conflict_count"],
+                "conflicts": match_result["conflicts"],
                 "source_failures": failures[:20],
                 "date_label": "Board-listed · source-backed",
                 "note": "Only exact registered case type/number/year matches from Daily Main and Daily Supplementary PDFs are considered. Current/future dates and protected manual/provider dates are never overwritten. No entry in a list does not imply that no hearing is scheduled. The source date is a board listing, not an independently verified court case-status date.",
