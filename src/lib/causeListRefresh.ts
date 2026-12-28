@@ -8,6 +8,7 @@ export interface OfficialCauseListRefreshResult {
   exact_case_matches?: number;
   preserved_count?: number;
   write_failure_count?: number;
+  conflict_count?: number;
   date_window?: { from: string; through: string };
   source_failures?: Array<{ date?: string; filename?: string; reason: string }>;
   error?: string;
