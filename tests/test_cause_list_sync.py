@@ -26,6 +26,7 @@ class CauseListSyncPolicyTests(unittest.TestCase):
                 "normalized_case_id": "APPLN/5427/2026",
                 "reference_kind": "registered_case_number",
                 "page_number": 2,
+                "evidence": "APPLN/5427/2026 listed in Court Room 19",
             }],
         }]
         saved = [{"id": "case-1", "case_number": "APPLN/05427/2026"}]
@@ -34,6 +35,7 @@ class CauseListSyncPolicyTests(unittest.TestCase):
         self.assertEqual(result["candidates"][0]["case_id"], "case-1")
         self.assertEqual(result["candidates"][0]["board_date"], "2026-12-29")
         self.assertEqual(result["candidates"][0]["page_number"], 2)
+        self.assertEqual(result["candidates"][0]["evidence"], "APPLN/5427/2026 listed in Court Room 19")
 
     def test_filing_numbers_never_match_registered_cases(self):
         parsed = [{
@@ -72,18 +74,36 @@ class CauseListSyncPolicyTests(unittest.TestCase):
         self.assertEqual(result["candidates"], [])
         self.assertEqual(result["ambiguous_entry_count"], 1)
 
-    def test_nearest_future_board_date_is_selected(self):
+    def test_conflicting_future_board_dates_are_flagged_not_auto_selected(self):
         entries = [{
             "normalized_case_id": "APPLN/5427/2026",
             "reference_kind": "registered_case_number",
             "page_number": 3,
+            "evidence": "APPLN/5427/2026",
         }]
         lists = [
             {"filename": "30122026_a.pdf", "source_url": "u2", "list_type": "Daily Supplementary", "board_date": "2026-12-30", "entries": entries},
             {"filename": "29122026_a.pdf", "source_url": "u1", "list_type": "Daily Main", "board_date": "2026-12-29", "entries": entries},
         ]
         result = build_next_board_candidates(lists, [{"id": "c", "case_number": "APPLN/5427/2026"}], date(2026, 12, 28))
-        self.assertEqual(result["candidates"][0]["board_date"], "2026-12-29")
+        self.assertEqual(result["candidates"], [])
+        self.assertEqual(result["conflict_count"], 1)
+        self.assertEqual(result["conflicts"][0]["board_dates"], ["2026-12-29", "2026-12-30"])
+
+    def test_same_day_duplicate_appearance_uses_daily_main_and_keeps_evidence(self):
+        lists = [
+            {"filename": "29122026_s.pdf", "source_url": "u2", "list_type": "Daily Supplementary", "board_date": "2026-12-29", "entries": [{
+                "normalized_case_id": "APPLN/5427/2026", "reference_kind": "registered_case_number", "page_number": 4, "evidence": "Supplementary evidence",
+            }]},
+            {"filename": "29122026_m.pdf", "source_url": "u1", "list_type": "Daily Main", "board_date": "2026-12-29", "entries": [{
+                "normalized_case_id": "APPLN/5427/2026", "reference_kind": "registered_case_number", "page_number": 2, "evidence": "Main list evidence",
+            }]},
+        ]
+        result = build_next_board_candidates(lists, [{"id": "c", "case_number": "APPLN/5427/2026"}], date(2026, 12, 28))
+        self.assertEqual(result["conflict_count"], 0)
+        self.assertEqual(len(result["candidates"]), 1)
+        self.assertEqual(result["candidates"][0]["list_type"], "Daily Main")
+        self.assertEqual(result["candidates"][0]["evidence"], "Main list evidence")
 
     def test_existing_future_date_is_never_overwritten(self):
         self.assertEqual(
