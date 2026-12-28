@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Search, Filter, FolderOpen, RefreshCw, Landmark, CheckCircle2, XCircle, Save } from 'lucide-react';
 import { PageHeader, EmptyState, Badge } from '../components/ui/Primitives';
 import { supabase } from '../lib/supabase';
+import { refreshOfficialCauseLists } from '../lib/causeListRefresh';
 
 interface CaseRow {
   id: string; case_number: string; petitioner: string | null; respondent: string | null;
@@ -39,6 +40,8 @@ export default function MyCases() {
   const [status, setStatus] = useState<string>(STATUS_OPTIONS[0]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [officialSyncing, setOfficialSyncing] = useState(false);
+  const [officialSyncMessage, setOfficialSyncMessage] = useState('');
   const [archiveYears, setArchiveYears] = useState<Record<string, string>>({});
   const [archiveBusy, setArchiveBusy] = useState<string | null>(null);
   const [archiveErrors, setArchiveErrors] = useState<Record<string, string>>({});
@@ -56,7 +59,34 @@ export default function MyCases() {
     else { setCases((data ?? []) as CaseRow[]); setError(''); }
     setLoading(false);
   }, []);
-  useEffect(() => { void loadCases(); }, [loadCases]);
+  async function runOfficialListSync(force = false) {
+    if (!supabase) return;
+    setOfficialSyncing(true);
+    setOfficialSyncMessage('');
+    try {
+      const result = await refreshOfficialCauseLists(supabase, force);
+      if (result.skipped) {
+        setOfficialSyncMessage('Official cause lists were checked recently. Automatic refresh runs again after the refresh interval.');
+      } else {
+        const count = result.updated_count ?? 0;
+        setOfficialSyncMessage(
+          count > 0
+            ? `Updated ${count} case date(s) from exact official board-list matches. They are marked Board-listed, not independently verified.`
+            : 'Official lists checked. No new date was written; existing current dates were preserved. A case missing from a list is not treated as having no hearing.',
+        );
+        if (count > 0) await loadCases();
+      }
+    } catch (caught) {
+      setOfficialSyncMessage(caught instanceof Error ? caught.message : 'Official cause-list refresh failed.');
+    } finally {
+      setOfficialSyncing(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadCases();
+    void runOfficialListSync(false);
+  }, [loadCases]);
   const filtered = useMemo(() => cases.filter((item) => {
     const q = query.trim().toLowerCase();
     const matches = !q || [item.case_number, item.petitioner ?? '', item.respondent ?? '', item.advocate_abbreviation].some((v) => v.toLowerCase().includes(q));
@@ -167,9 +197,15 @@ export default function MyCases() {
   }
 
   return <div className="space-y-6">
-    <PageHeader title="My Cases" description="Your verified case register, with source appearance dates and court-archive research."
-      actions={<button className="btn-secondary" onClick={() => void loadCases()} disabled={loading}><RefreshCw className="h-4 w-4" /> Refresh</button>} />
+    <PageHeader title="My Cases" description="Your case register with automatic official cause-list date checks."
+      actions={<div className="flex flex-wrap gap-2">
+        <button className="btn-secondary" onClick={() => void loadCases()} disabled={loading}><RefreshCw className="h-4 w-4" /> Refresh cases</button>
+        <button className="btn-primary" onClick={() => void runOfficialListSync(true)} disabled={officialSyncing}>
+          <RefreshCw className={`h-4 w-4 ${officialSyncing ? 'animate-spin' : ''}`} /> {officialSyncing ? 'Checking official lists…' : 'Sync official lists'}
+        </button>
+      </div>} />
     {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300">{error}</p>}
+    {officialSyncMessage && <p role="status" className="rounded-lg bg-neutral-50 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">{officialSyncMessage}</p>}
     <div className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center">
       <div className="relative flex-1"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
         <input type="search" className="input pl-9" placeholder="Search case number, party or advocate…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search cases" /></div>
@@ -187,7 +223,7 @@ export default function MyCases() {
               <label className="text-xs font-medium">Next hearing date
                 <input type="date" className="input mt-1" value={item.next_hearing_date ?? ''} onChange={(e) => setCases((rows) => rows.map((row) => row.id === item.id ? { ...row, next_hearing_date: e.target.value || null } : row))} onBlur={(e) => void saveNextHearing(item, e.target.value, String(item.hearing_date_source_page ?? item.source_page_number ?? ''))} />
               </label>
-              <span className="text-xs text-neutral-500">{item.hearing_date_source_type === 'official_cause_list' ? `Official cause list · ${item.hearing_date_source_list_type ?? 'Published list'}` : item.hearing_date_source_type === 'uploaded_pdf' ? `Uploaded PDF · page ${item.hearing_date_source_page ?? item.source_page_number ?? 'not recorded'}` : 'Source not recorded'}</span>{item.hearing_date_source_url && <a className="text-xs text-blue-600 underline" href={item.hearing_date_source_url} target="_blank" rel="noreferrer">View official source</a>}
+              <span className="text-xs text-neutral-500">{item.hearing_date_source_type === 'official_cause_list' ? `Board-listed · ${item.hearing_date_source_list_type ?? 'Official cause list'}` : item.hearing_date_source_type === 'uploaded_pdf' ? `Uploaded PDF · page ${item.hearing_date_source_page ?? item.source_page_number ?? 'not recorded'}` : 'Source not recorded'}</span>{item.hearing_date_source_url && <a className="text-xs text-blue-600 underline" href={item.hearing_date_source_url} target="_blank" rel="noreferrer">View official source</a>}
             </div>
           </div>
           <Badge className={STATUS_STYLES[item.case_status]}>{item.case_status}</Badge>
