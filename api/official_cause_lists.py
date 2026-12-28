@@ -51,22 +51,46 @@ def authenticated_user(authorization):
 
 def parse_records(raw, requested_date):
     """Parse the public metadata response; reject malformed or mismatched rows."""
-    if not raw:
+    if not raw or not raw.strip():
         return []
-    if "INVALID CAPTCHA" in raw.upper() or raw.lstrip().upper().startswith("ERROR"):
-        raise ValueError("The official service did not return public cause-list metadata.")
+    lowered = raw.lstrip().lower()
+    if (
+        "invalid captcha" in lowered
+        or "captcha" in lowered[:5000]
+        or lowered.startswith("error")
+        or "<html" in lowered[:2000]
+        or "<!doctype" in lowered[:2000]
+    ):
+        raise ValueError("The official service returned an interactive or unexpected page, not cause-list metadata.")
+
+    no_result_markers = (
+        "no record found",
+        "no records found",
+        "no data found",
+        "no cause list found",
+        "no causelist found",
+        "cause list not available",
+    )
+    if any(marker in lowered for marker in no_result_markers):
+        return []
 
     results = []
+    structured_rows = 0
+    invalid_date_rows = 0
+    mismatched_date_rows = 0
     for block in raw.split("^#"):
         fields = block.split("~")
         if len(fields) < 9:
             continue
+        structured_rows += 1
         try:
             listed_date = datetime.strptime(fields[3].strip(), "%d-%m-%Y").date()
             normalized_date = datetime.strptime(fields[8].strip(), "%Y-%m-%d").date()
         except (ValueError, IndexError):
+            invalid_date_rows += 1
             continue
         if listed_date != requested_date or normalized_date != requested_date:
+            mismatched_date_rows += 1
             continue
         filename = fields[4].strip()
         if not filename or len(filename) > 512:
@@ -81,11 +105,20 @@ def parse_records(raw, requested_date):
             "cause_list_id": fields[7].strip()[:80],
             "source_url": SOURCE_BASE + "?" + urllib.parse.urlencode({"filename": filename}),
         })
+
+    if structured_rows == 0:
+        raise ValueError("The official service response did not match the expected cause-list metadata format.")
+    if invalid_date_rows:
+        raise ValueError("The official service returned cause-list rows with unrecognized date fields.")
+    if mismatched_date_rows and not results:
+        raise ValueError("The official service returned records for a different date than requested.")
+
     # Stable de-duplication; cause-list IDs are not assumed globally unique.
     unique = {}
     for row in results:
         unique[(row["filename"], row["list_date"])] = row
     return list(unique.values())
+
 
 
 class handler(BaseHTTPRequestHandler):
