@@ -18,4 +18,4 @@ jobs:
         with:
           python-version: "3.12"
       - name: Run cause-list parser and matching tests
-        run: python -m unittest tests.test_cause_list_parser tests.test_cause_list_matching
+        run: python -m unittest tests.test_cause_list_parser tests.test_cause_list_matching tests.test_cause_list_sync
