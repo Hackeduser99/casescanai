@@ -3,6 +3,20 @@ import { Search, Filter, FolderOpen, RefreshCw, Landmark, CheckCircle2, XCircle,
 import { PageHeader, EmptyState, Badge } from '../components/ui/Primitives';
 import { supabase } from '../lib/supabase';
 import { refreshOfficialCauseLists } from '../lib/causeListRefresh';
+function formatOfficialRefreshMessage(result: Awaited<ReturnType<typeof refreshOfficialCauseLists>>) {
+  if (result.skipped) return 'Official cause lists were checked recently. Use Sync official lists to force another check.';
+  const lists = result.lists_discovered ?? 0;
+  const pdfs = result.pdfs_parsed ?? 0;
+  const matches = result.exact_case_matches ?? 0;
+  const updated = result.updated_count ?? 0;
+  const failures = result.source_failures?.length ?? 0;
+  const prefix = `Official source check: ${lists} list(s) found, ${pdfs} PDF(s) read, ${matches} exact case match(es).`;
+  if (updated > 0) return `${prefix} Added/updated ${updated} Board-listed date(s). They are source-backed, not independently verified. ${failures ? `${failures} source/PDF request(s) failed.` : ''}`;
+  if (failures > 0 && pdfs === 0) return `${prefix} The official source could not be fully reached or parsed (${failures} failure(s)). No dates were changed.`;
+  if (lists === 0) return `${prefix} No eligible Daily Main or Daily Supplementary lists were returned for this date window. No dates were changed.`;
+  return `${prefix} No new date was saved. ${result.preserved_count ?? 0} existing date(s) preserved; ${result.write_failure_count ?? 0} database write failure(s). Absence from a list is not evidence that no hearing is scheduled.`;
+}
+
 
 interface CaseRow {
   id: string; case_number: string; petitioner: string | null; respondent: string | null;
@@ -65,17 +79,9 @@ export default function MyCases() {
     setOfficialSyncMessage('');
     try {
       const result = await refreshOfficialCauseLists(supabase, force);
-      if (result.skipped) {
-        setOfficialSyncMessage('Official cause lists were checked recently. Automatic refresh runs again after the refresh interval.');
-      } else {
-        const count = result.updated_count ?? 0;
-        setOfficialSyncMessage(
-          count > 0
-            ? `Updated ${count} case date(s) from exact official board-list matches. They are marked Board-listed, not independently verified.`
-            : 'Official lists checked. No new date was written; existing current dates were preserved. A case missing from a list is not treated as having no hearing.',
-        );
-        if (count > 0) await loadCases();
-      }
+      const count = result.updated_count ?? 0;
+      setOfficialSyncMessage(formatOfficialRefreshMessage(result));
+      if (count > 0) await loadCases();
     } catch (caught) {
       setOfficialSyncMessage(caught instanceof Error ? caught.message : 'Official cause-list refresh failed.');
     } finally {
