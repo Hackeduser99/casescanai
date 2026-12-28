@@ -30,6 +30,17 @@ class CauseListMatchingTests(unittest.TestCase):
         self.assertEqual(len(result["ambiguous"]), 1)
         self.assertEqual(len(result["matches"]), 0)
 
+    def test_filing_number_is_not_matched(self):
+        result = match_cause_list_entries(
+            [{"normalized_case_id": "ABA/14676/2026", "reference_kind": "filing_number"}],
+            [{"id": "case-1", "case_number": "ABA/14676/2026"}],
+        )
+        self.assertEqual(result["matches"], [])
+        self.assertEqual(
+            result["unmatched"][0]["reason"],
+            "filing_number_not_registered_case_number",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
