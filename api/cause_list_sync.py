@@ -236,11 +236,8 @@ def should_apply_board_date(existing_date: str | None, board_date: str, today: d
     return True, "replacing_expired_date"
 
 
-def sync_user_cases(access_token: str, user_id: str, candidates: list[dict], checked_at: str, today: date) -> dict:
-    cases = supabase_rest(
-        access_token,
-        "cases?select=id,case_number,next_hearing_date,hearing_date_source_type&user_id=eq." + urllib.parse.quote(user_id, safe=""),
-    )
+def sync_user_cases(access_token: str, user_id: str, candidates: list[dict], checked_at: str, today: date, saved_cases: list[dict]) -> dict:
+    cases = saved_cases
     hearings = supabase_rest(
         access_token,
         "hearings?select=id,case_id,hearing_date,source_type,verification_status,source_checked_at&user_id=eq."
@@ -306,7 +303,7 @@ def sync_user_cases(access_token: str, user_id: str, candidates: list[dict], che
             if current and not hearing_result:
                 raise RuntimeError("Hearing register did not confirm the update.")
 
-            supabase_rest(
+            case_update = supabase_rest(
                 access_token,
                 "cases?id=eq." + urllib.parse.quote(candidate["case_id"], safe="") + "&user_id=eq." + urllib.parse.quote(user_id, safe=""),
                 method="PATCH",
@@ -321,6 +318,8 @@ def sync_user_cases(access_token: str, user_id: str, candidates: list[dict], che
                     "hearing_date_source_checked_at": checked_at,
                 },
             )
+            if not case_update:
+                raise RuntimeError("Case register did not confirm the date update.")
             event = {
                 "user_id": user_id,
                 "case_id": candidate["case_id"],
@@ -409,7 +408,7 @@ class handler(BaseHTTPRequestHandler):
             )
             match_result = build_next_board_candidates(parsed_lists, saved_cases, today)
             access_token = self.headers.get("Authorization").split(" ", 1)[1]
-            write_result = sync_user_cases(access_token, user_id, match_result["candidates"], datetime.now(ZoneInfo("Asia/Kolkata")).isoformat(), today)
+            write_result = sync_user_cases(access_token, user_id, match_result["candidates"], datetime.now(ZoneInfo("Asia/Kolkata")).isoformat(), today, saved_cases)
             return send_json(self, 200, {
                 "source": "Official eCourts High Court Services · Aurangabad Bench",
                 "date_window": {"from": today.isoformat(), "through": board_dates[-1].isoformat()},
