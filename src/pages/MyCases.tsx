@@ -206,6 +206,7 @@ export default function MyCases() {
       </div>} />
     {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300">{error}</p>}
     {officialSyncMessage && <p role="status" className="rounded-lg bg-neutral-50 px-3 py-2 text-sm text-neutral-600 dark:bg-neutral-900 dark:text-neutral-300">{officialSyncMessage}</p>}
+    <p className="text-xs text-neutral-500">Automatic checks run when My Cases or Hearing Calendar is opened, at most once every four hours per browser. The app does not run a background check while closed.</p>
     <div className="card flex flex-col gap-3 p-4 sm:flex-row sm:items-center">
       <div className="relative flex-1"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400" />
         <input type="search" className="input pl-9" placeholder="Search case number, party or advocate…" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search cases" /></div>
