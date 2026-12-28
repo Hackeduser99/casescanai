@@ -19,6 +19,8 @@ CaseScan now has a read-only discovery and exact-match refresh path for publicly
 - Manual, provider, email-notice, and SMS-notice source dates are protected.
 - An expired date can be replaced only by a newly parsed future board listing for the same exact case identifier.
 - Absence from a board is never treated as proof that no hearing is scheduled.
+- If the same case appears on different upcoming board dates in the scan window, the case is flagged as a conflict and no automatic date is selected. Same-day duplicate appearances use the Daily Main source as the representative record.
+- The nearby extracted PDF text is saved with the hearing record and audit event as source evidence.
 - The board date, list type, filename, page number, and official PDF URL are retained as source evidence.
 
 ## Limitations that remain
