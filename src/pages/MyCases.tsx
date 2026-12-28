@@ -221,7 +221,7 @@ export default function MyCases() {
             <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">{item.petitioner || 'Unknown petitioner'} <span className="text-neutral-400">v.</span> {item.respondent || 'Unknown respondent'}</p>
             <p className="mt-2 text-xs text-neutral-500">Advocate {item.advocate_abbreviation} · Last seen {new Date(item.last_seen_at).toLocaleDateString()}</p>
             <div className="mt-3 flex flex-wrap items-end gap-2 rounded-lg bg-neutral-50 p-3 dark:bg-neutral-900">
-              <label className="text-xs font-medium">Next hearing date
+              <label className="text-xs font-medium">{item.hearing_date_source_type === 'official_cause_list' ? 'Board-listed date' : 'Next hearing date'}
                 <input type="date" className="input mt-1" value={item.next_hearing_date ?? ''} onChange={(e) => setCases((rows) => rows.map((row) => row.id === item.id ? { ...row, next_hearing_date: e.target.value || null } : row))} onBlur={(e) => void saveNextHearing(item, e.target.value, String(item.hearing_date_source_page ?? item.source_page_number ?? ''))} />
               </label>
               <span className="text-xs text-neutral-500">{item.hearing_date_source_type === 'official_cause_list' ? `Board-listed · ${item.hearing_date_source_list_type ?? 'Official cause list'}` : item.hearing_date_source_type === 'uploaded_pdf' ? `Uploaded PDF · page ${item.hearing_date_source_page ?? item.source_page_number ?? 'not recorded'}` : 'Source not recorded'}</span>{item.hearing_date_source_url && <a className="text-xs text-blue-600 underline" href={item.hearing_date_source_url} target="_blank" rel="noreferrer">View official source</a>}
