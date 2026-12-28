@@ -9,6 +9,7 @@ export interface OfficialCauseListRefreshResult {
   preserved_count?: number;
   write_failure_count?: number;
   date_window?: { from: string; through: string };
+  source_failures?: Array<{ date?: string; filename?: string; reason: string }>;
   error?: string;
 }
 
